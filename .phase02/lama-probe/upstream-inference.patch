@@ -1,0 +1,32 @@
+diff --git a/saicinpainting/training/modules/ffc.py b/saicinpainting/training/modules/ffc.py
+index 2f8aeb1..06889bb 100644
+--- a/saicinpainting/training/modules/ffc.py
++++ b/saicinpainting/training/modules/ffc.py
+@@ -8,9 +8,7 @@ import torch.nn as nn
+ import torch.nn.functional as F
+ 
+ from saicinpainting.training.modules.base import get_activation, BaseDiscriminator
+-from saicinpainting.training.modules.spatial_transform import LearnableSpatialTransformWrapper
+ from saicinpainting.training.modules.squeeze_excitation import SELayer
+-from saicinpainting.utils import get_shape
+ 
+ 
+ class FFCSE_block(nn.Module):
+@@ -270,6 +268,8 @@ class FFCResnetBlock(nn.Module):
+                                 padding_type=padding_type,
+                                 **conv_kwargs)
+         if spatial_transform_kwargs is not None:
++            from saicinpainting.training.modules.spatial_transform import LearnableSpatialTransformWrapper
++
+             self.conv1 = LearnableSpatialTransformWrapper(self.conv1, **spatial_transform_kwargs)
+             self.conv2 = LearnableSpatialTransformWrapper(self.conv2, **spatial_transform_kwargs)
+         self.inline = inline
+@@ -339,6 +339,8 @@ class FFCResNetGenerator(nn.Module):
+             cur_resblock = FFCResnetBlock(feats_num_bottleneck, padding_type=padding_type, activation_layer=activation_layer,
+                                           norm_layer=norm_layer, **resnet_conv_kwargs)
+             if spatial_transform_layers is not None and i in spatial_transform_layers:
++                from saicinpainting.training.modules.spatial_transform import LearnableSpatialTransformWrapper
++
+                 cur_resblock = LearnableSpatialTransformWrapper(cur_resblock, **spatial_transform_kwargs)
+             model += [cur_resblock]
+ 

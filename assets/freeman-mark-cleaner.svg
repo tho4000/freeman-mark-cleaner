@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="night" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#101B30"/>
+      <stop offset="1" stop-color="#291C3B"/>
+    </linearGradient>
+    <linearGradient id="trail" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#937DF3" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#D8BDFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#night)"/>
+  <path d="M23 91c23 2 57-17 79-50" fill="none" stroke="url(#trail)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M25 101c8 0 17-3 23-7" fill="none" stroke="#A18BEF" stroke-opacity=".52" stroke-width="2" stroke-linecap="round"/>
+  <g transform="translate(58 72) rotate(40)">
+    <rect x="-7" y="-33" width="14" height="66" rx="7" fill="#111827"/>
+    <rect x="-5" y="-30" width="10" height="60" rx="5" fill="#EDF5FF"/>
+    <path d="M-5-25a5 5 0 0 1 10 0v13H-5Z" fill="#C2ADFF"/>
+  </g>
+  <path d="M94 19c1.1 7.2 4.8 10.9 12 12-7.2 1.1-10.9 4.8-12 12-1.1-7.2-4.8-10.9-12-12 7.2-1.1 10.9-4.8 12-12Z" fill="#FFE5A0"/>
+  <path d="M62 27c.7 4.2 2.8 6.3 7 7-4.2.7-6.3 2.8-7 7-.7-4.2-2.8-6.3-7-7 4.2-.7 6.3-2.8 7-7Z" fill="#CDBAFF"/>
+  <circle cx="108" cy="59" r="2.8" fill="#ECD6FF"/>
+</svg>
