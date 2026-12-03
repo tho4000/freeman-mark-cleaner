@@ -13,7 +13,7 @@ from PIL import Image, ImageTk
 from playback import Playback
 from timeline import Timeline
 from ui import (ACCENT, BG, BORDER, COLORS, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
-                Panel, PillButton, PillProgress, rounded)
+                Panel, PillButton, PillProgress, style_window)
 from video import (
     RUNTIME, ExportCancelled, Mask, available_processors, edge_frame, export,
     nvenc_available, open_media, parse_time, preview, timestamp,
@@ -21,7 +21,7 @@ from video import (
 
 
 APP_NAME = "Freeman Mark Cleaner"
-APP_VERSION = "0.1"
+APP_VERSION = "0.2"
 APP_ID = "Freeman.MarkCleaner"
 APP_ICON = Path(__file__).resolve().parent / "assets" / "freeman-mark-cleaner-3d.ico"
 EXPORT_ART = APP_ICON.with_name("export-confetti-3d.png")
@@ -77,8 +77,7 @@ class App:
         self.root = root
         self.display_scale = root.winfo_fpixels("1i") / 96
         root.title(f"{APP_NAME} {APP_VERSION}")
-        root.iconbitmap(default=str(APP_ICON))
-        root.iconbitmap(str(APP_ICON))
+        style_window(root, APP_ICON)
         width = min(self.px(1210), int(root.winfo_screenwidth() * .94))
         height = min(self.px(760), int(root.winfo_screenheight() * .89))
         root.geometry(f"{width}x{height}")
@@ -202,12 +201,10 @@ class App:
         px = self.px
         header = ttk.Frame(self.root, padding=(px(16), px(11)))
         header.pack(fill="x")
-        mark = tk.Canvas(header, width=px(36), height=px(36), bg=BG, highlightthickness=0)
-        mark.pack(side="left", padx=(0, px(10)))
-        rounded(mark, 1, 1, px(35), px(35), px(10), fill=FIELD, outline=BORDER)
-        for x, y, dx, dy in ((10, 10, 1, 1), (26, 10, -1, 1), (10, 26, 1, -1), (26, 26, -1, -1)):
-            mark.create_line(px(x+dx*5), px(y), px(x), px(y), px(x), px(y+dy*5), fill=ACCENT,
-                             width=px(2), capstyle="round", joinstyle="round")
+        with Image.open(APP_ICON.with_suffix(".png")) as art:
+            art.thumbnail((px(36), px(36)), Image.Resampling.LANCZOS)
+            self.header_icon = ImageTk.PhotoImage(art, master=header)
+        ttk.Label(header, image=self.header_icon).pack(side="left", padx=(0, px(10)))
         ttk.Label(header, text=APP_NAME, style="Title.TLabel").pack(side="left")
         ttk.Label(header, text=APP_VERSION, style="Muted.TLabel").pack(side="left", padx=px(9))
         self.export_button = PillButton(header, px, "导出视频", self.save_dialog,
@@ -241,7 +238,7 @@ class App:
         self.canvas.bind("<ButtonRelease-1>", self.finish_draw)
         transport = ttk.Frame(left, style="Panel.TFrame")
         transport.grid(row=2, sticky="ew", pady=(px(8), 0))
-        self.play_button = PillButton(transport, px, "▶  播放", self.toggle_play, primary=True, width=76)
+        self.play_button = PillButton(transport, px, "播放", self.toggle_play, primary=True, width=76, symbol="play")
         self.play_button.pack(side="left", padx=(0, px(6)))
         self.previous = PillButton(transport, px, "前一帧", lambda: self.step(-1), compact=True)
         self.previous.pack(side="left", padx=(0, px(4)))
@@ -355,6 +352,7 @@ class App:
         dialog = tk.Toplevel(self.root, bg=PANEL)
         self.settings_dialog = dialog
         dialog.title("设置")
+        style_window(dialog)
         dialog.transient(self.root)
         dialog.resizable(False, False)
         px = self.px
@@ -573,7 +571,7 @@ class App:
             self.root.after_cancel(self.preview_timer)
             self.preview_timer = None
         self.player = Playback(self.media, self.frame)
-        self.play_button.configure(text="Ⅱ  暂停")
+        self.play_button.configure(text="暂停", symbol="pause")
         self.play_tick(self.player)
 
     def play_tick(self, player):
@@ -607,7 +605,7 @@ class App:
         if self.player:
             self.player.close()
             self.player = None
-        self.play_button.configure(text="▶  播放")
+        self.play_button.configure(text="播放", symbol="play")
         if refresh:
             self.request_preview()
 
@@ -860,6 +858,7 @@ class App:
         dialog = tk.Toplevel(self.root, bg=BG)
         dialog.withdraw()
         dialog.title("视频处理完成")
+        style_window(dialog)
         dialog.transient(self.root)
         dialog.resizable(False, False)
         dialog.bind("<Escape>", lambda _: dialog.destroy())
@@ -894,7 +893,7 @@ class App:
                 dialog.grab_set()
                 close.focus_set()
 
-        dialog.bind("<Map>", activate)
+        dialog.bind("<Map>", activate, add="+")
         dialog.deiconify()
 
     def poll(self):

@@ -1,3 +1,5 @@
+import ctypes as ct
+from ctypes import wintypes as win
 import tkinter as tk
 from tkinter import font, ttk
 
@@ -12,6 +14,63 @@ MUTED = "#a3afbe"
 ACCENT = "#a7ebd7"
 MASK_ACCENT = "#ffd45e"
 COLORS = ("#a7ebd7", "#b7a8fc", "#e9ad87", "#93bbea", "#e4a4bf", "#c8d696")
+
+
+def style_window(window, icon=None):
+    """Style the native Windows frame after Tk maps its wrapper window."""
+    user32 = ct.windll.user32
+    user32.GetAncestor.argtypes = (win.HWND, win.UINT)
+    user32.GetAncestor.restype = win.HWND
+    user32.SendMessageW.argtypes = (win.HWND, win.UINT, win.WPARAM, win.LPARAM)
+    user32.SendMessageW.restype = win.LPARAM
+    user32.DestroyIcon.argtypes = (win.HANDLE,)
+    handles = []
+    styled = None
+
+    def apply(event):
+        nonlocal styled
+        if event.widget is not window:
+            return
+        hwnd = user32.GetAncestor(window.winfo_id(), 2)  # GA_ROOT, the Tk wrapper
+        if not hwnd or hwnd == styled:
+            return
+        styled = hwnd
+        value = ct.c_uint(1)
+        set_attribute = ct.windll.dwmapi.DwmSetWindowAttribute
+        if set_attribute(win.HWND(hwnd), 20, ct.byref(value), ct.sizeof(value)) < 0:
+            set_attribute(win.HWND(hwnd), 19, ct.byref(value), ct.sizeof(value))
+        for attribute, color in ((34, BG), (35, BG), (36, BG if icon else FG)):
+            red, green, blue = bytes.fromhex(color[1:])
+            value = ct.c_uint(red | green << 8 | blue << 16)
+            set_attribute(win.HWND(hwnd), attribute, ct.byref(value), ct.sizeof(value))
+
+        # Reserve the small icon slot for a transparent caption icon. The shell
+        # can still use the full-size application icon from the large slot.
+        user32.CreateIcon.argtypes = (win.HINSTANCE, ct.c_int, ct.c_int, win.BYTE, win.BYTE,
+                                      ct.c_char_p, ct.c_char_p)
+        user32.CreateIcon.restype = win.HANDLE
+        blank = user32.CreateIcon(None, 16, 16, 1, 1, b"\xff" * 32, b"\x00" * 32)
+        if blank:
+            handles.append(blank)
+            user32.SendMessageW(hwnd, 0x80, 0, blank)  # WM_SETICON, ICON_SMALL
+
+        if icon:
+            user32.LoadImageW.argtypes = (win.HINSTANCE, win.LPCWSTR, win.UINT, ct.c_int, ct.c_int, win.UINT)
+            user32.LoadImageW.restype = win.HANDLE
+            dpi = user32.GetDpiForWindow(win.HWND(hwnd))
+            size = user32.GetSystemMetricsForDpi(11, dpi)  # SM_CXICON
+            handle = user32.LoadImageW(None, str(icon), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+            if handle:
+                handles.append(handle)
+                user32.SendMessageW(hwnd, 0x80, 1, handle)  # WM_SETICON, ICON_BIG
+
+    def release(event):
+        if event.widget is window:
+            for handle in handles:
+                user32.DestroyIcon(handle)
+
+    window.bind("<Map>", apply, add="+")
+    window.bind("<Destroy>", release, add="+")
 
 
 def rounded(canvas, x1, y1, x2, y2, radius, **options):
@@ -116,9 +175,10 @@ class PillProgress(tk.Canvas):
 
 class PillButton(tk.Canvas):
     def __init__(self, parent, px, text, command, *, primary=False, compact=False,
-                 parent_bg=PANEL, width=0, accent=None):
+                 parent_bg=PANEL, width=0, accent=None, symbol=None):
         self.px = px
         self.label = text
+        self.symbol = symbol
         self.command = command
         self.primary = primary
         self.accent = accent
@@ -143,8 +203,9 @@ class PillButton(tk.Canvas):
         self.bind("<Return>", self._activate)
 
     def configure(self, cnf=None, **options):
-        if "text" in options:
-            self.label = options.pop("text")
+        if "text" in options or "symbol" in options:
+            self.label = options.pop("text", self.label)
+            self.symbol = options.pop("symbol", self.symbol)
             self._set_size()
         if "state" in options:
             self.enabled = options.pop("state") != "disabled"
@@ -157,7 +218,8 @@ class PillButton(tk.Canvas):
 
     def _set_size(self):
         pad = self.px(9 if self.compact else 13)
-        super().configure(width=max(self.px(self.min_width), self.face.measure(self.label)+2*pad),
+        symbol_space = self.px(20) if self.symbol else 0
+        super().configure(width=max(self.px(self.min_width), self.face.measure(self.label)+2*pad+symbol_space),
                           height=self.px(26 if self.compact else 33))
 
     def _paint(self, _=None):
@@ -180,7 +242,21 @@ class PillButton(tk.Canvas):
         rounded(self, 1, 1, w-1, h-1, h/2, fill=fill,
                 outline=(self.accent or ACCENT) if focused else BORDER if not self.primary else "",
                 width=self.px(1), tags="button")
-        self.create_text(w/2, h/2, text=self.label, fill=ink, font=self.face, tags="button")
+        text_x = w/2
+        if self.symbol:
+            left = (w - self.face.measure(self.label) - self.px(20))/2
+            top = (h - self.px(14))/2
+            if self.symbol == "play":
+                points = ((0, 2), (0, 0), (2, 0), (13, 6), (14, 7), (13, 8),
+                          (2, 14), (0, 14), (0, 12))
+                coords = [(left+self.px(x), top+self.px(y)) for x, y in points]
+                self.create_polygon(coords, smooth=True, fill=ink, tags="button")
+            else:
+                for offset in (1, 9):
+                    rounded(self, left+self.px(offset), top, left+self.px(offset+4), top+self.px(14),
+                            self.px(2), fill=ink, tags="button")
+            text_x += self.px(10)
+        self.create_text(text_x, h/2, text=self.label, fill=ink, font=self.face, tags="button")
 
     def _hover(self, inside):
         self.hovered = inside

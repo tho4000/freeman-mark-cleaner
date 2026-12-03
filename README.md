@@ -1,6 +1,8 @@
-# Freeman Mark Cleaner 0.1
+# Freeman Mark Cleaner 0.2
 
 Windows 桌面 MVP。使用项目内的 Big LaMa 和 FFmpeg，对指定时间段的矩形遮罩分别做局部修复。
+
+![Freeman Mark Cleaner 0.2 主界面，展示视频预览、遮罩设置和时间轴](assets/main-window-0.2.png)
 
 ## 启动
 

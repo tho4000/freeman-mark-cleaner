@@ -9,10 +9,11 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parent
-NAME = "Freeman-Mark-Cleaner-0.1-Windows-x64"
+NAME = "Freeman-Mark-Cleaner-0.2-Windows-x64"
 APP_FILES = ("app.py", "ui.py", "timeline.py", "thumbnails.py", "playback.py", "video.py",
              "portable_launcher.py", "Start-Freeman.cmd", "README.md")
-APP_ASSETS = ("freeman-mark-cleaner-3d.ico", "export-confetti-3d.png")
+APP_ASSETS = ("freeman-mark-cleaner-3d.ico", "freeman-mark-cleaner-3d.png", "export-confetti-3d.png",
+              "main-window-0.2.png")
 PYTHON_FILES = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll",
                 "LICENSE.txt")
 MSVC_FILES = ("concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
