@@ -211,15 +211,19 @@ def summarize(samples):
     }
 
 
-def benchmark(device, smoke):
+def configure_torch_runtime(device):
     torch.set_num_threads(4)
-    accelerator = {"xpu": torch.xpu, "cuda": torch.cuda}.get(device)
-    if accelerator and not accelerator.is_available():
-        raise RuntimeError(f"PyTorch {device.upper()} unavailable")
-    if device == "cuda":
+    if torch.device(device).type == "cuda":
         torch.backends.fp32_precision = "ieee"
         torch.backends.cuda.matmul.fp32_precision = "ieee"
         torch.backends.cudnn.fp32_precision = "ieee"
+
+
+def benchmark(device, smoke):
+    accelerator = {"xpu": torch.xpu, "cuda": torch.cuda}.get(device)
+    if accelerator and not accelerator.is_available():
+        raise RuntimeError(f"PyTorch {device.upper()} unavailable")
+    configure_torch_runtime(device)
     start = time.perf_counter()
     baseline = memory()
     model = load_model(device)
