@@ -73,6 +73,27 @@ def style_window(window, icon=None):
     window.bind("<Destroy>", release, add="+")
 
 
+def center_on_owner(dialog, owner):
+    user32 = ct.windll.user32
+    child = win.HWND(user32.GetAncestor(dialog.winfo_id(), 2))
+    parent = win.HWND(user32.GetAncestor(owner.winfo_id(), 2))
+    outer = win.RECT()
+    if not user32.GetWindowRect(child, ct.byref(outer)):
+        return
+
+    def frame(hwnd):
+        bounds = win.RECT()
+        # The visible DWM frame excludes the invisible resize border.
+        if ct.windll.dwmapi.DwmGetWindowAttribute(hwnd, 9, ct.byref(bounds), ct.sizeof(bounds)) != 0:
+            user32.GetWindowRect(hwnd, ct.byref(bounds))
+        return bounds
+
+    source, target = frame(child), frame(parent)
+    dx = (target.left + target.right - source.left - source.right) // 2
+    dy = (target.top + target.bottom - source.top - source.bottom) // 2
+    user32.SetWindowPos(child, None, outer.left + dx, outer.top + dy, 0, 0, 0x15)
+
+
 def rounded(canvas, x1, y1, x2, y2, radius, **options):
     r = max(0, min(radius, (x2-x1)/2, (y2-y1)/2))
     return canvas.create_polygon(

@@ -13,7 +13,7 @@ from PIL import Image, ImageTk
 from playback import Playback
 from timeline import Timeline
 from ui import (ACCENT, BG, BORDER, COLORS, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
-                Panel, PillButton, PillProgress, style_window)
+                Panel, PillButton, PillProgress, center_on_owner, style_window)
 from video import (
     RUNTIME, ExportCancelled, Mask, available_processors, edge_frame, export,
     nvenc_available, open_media, parse_time, preview, timestamp,
@@ -21,7 +21,7 @@ from video import (
 
 
 APP_NAME = "Freeman Mark Cleaner"
-APP_VERSION = "0.2"
+APP_VERSION = "0.21"
 APP_ID = "Freeman.MarkCleaner"
 APP_ICON = Path(__file__).resolve().parent / "assets" / "freeman-mark-cleaner-3d.ico"
 EXPORT_ART = APP_ICON.with_name("export-confetti-3d.png")
@@ -868,7 +868,7 @@ class App:
         body = panel.content
         try:
             with Image.open(EXPORT_ART) as art:
-                size = min(px(87), dialog.winfo_screenheight() // 6)
+                size = min(px(64), dialog.winfo_screenheight() // 8)
                 art.thumbnail((size, size), Image.Resampling.LANCZOS)
                 badge = ttk.Label(body, style="Panel.TLabel")
                 badge.photo = ImageTk.PhotoImage(art, master=badge)
@@ -884,12 +884,10 @@ class App:
         close.pack()
         panel.size_to_content()
         dialog.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_reqwidth()) // 2
-        y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_reqheight()) // 2
-        dialog.geometry(f"+{x}+{y}")
 
         def activate(event):
             if event.widget is dialog:
+                center_on_owner(dialog, self.root)
                 dialog.grab_set()
                 close.focus_set()
 

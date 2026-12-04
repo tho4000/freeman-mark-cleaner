@@ -1,8 +1,14 @@
-# Freeman Mark Cleaner 0.2
+# Freeman Mark Cleaner 0.21
 
 Windows 桌面 MVP。使用项目内的 Big LaMa 和 FFmpeg，对指定时间段的矩形遮罩分别做局部修复。
 
 ![Freeman Mark Cleaner 0.2 主界面，展示视频预览、遮罩设置和时间轴](assets/main-window-0.2.png)
+
+## 版本记录
+
+- **0.21** — 导出完成弹窗以主窗口为基准水平、垂直居中，3D 礼花缩至 64 × 64 基准像素。新增 `AGENTS.md`，记录跨电脑协作和交接流程。
+- **0.2** — 统一深色标题栏，更新软件图标与播放、暂停图形，并在 README 加入主界面截图。
+- **0.1** — 首个 Windows 桌面版本，支持多段遮罩、Big LaMa 修复和保留音轨导出。便携版包含 NVIDIA CUDA 与 Intel XPU。
 
 ## 启动
 
