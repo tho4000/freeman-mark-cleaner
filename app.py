@@ -1,5 +1,6 @@
 import ctypes
 from io import BytesIO
+import os
 from pathlib import Path
 from queue import Empty, Queue
 import sys
@@ -11,9 +12,11 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from playback import Playback
+from release_paths import APP_DISPLAY_VERSION
 from timeline import Timeline
+from update_ui import show_about
 from ui import (ACCENT, BG, BORDER, COLORS, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
-                Panel, PillButton, PillProgress, center_on_owner, style_window)
+                DropdownMenu, Panel, PillButton, PillProgress, center_on_owner, style_window)
 from video import (
     RUNTIME, ExportCancelled, Mask, available_processors, edge_frame, export,
     nvenc_available, open_media, parse_time, preview, timestamp,
@@ -21,7 +24,6 @@ from video import (
 
 
 APP_NAME = "Freeman Mark Cleaner"
-APP_VERSION = "0.21"
 APP_ID = "Freeman.MarkCleaner"
 APP_ICON = Path(__file__).resolve().parent / "assets" / "freeman-mark-cleaner-3d.ico"
 EXPORT_ART = APP_ICON.with_name("export-confetti-3d.png")
@@ -76,7 +78,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.display_scale = root.winfo_fpixels("1i") / 96
-        root.title(f"{APP_NAME} {APP_VERSION}")
+        root.title(f"{APP_NAME} {APP_DISPLAY_VERSION}")
         style_window(root, APP_ICON)
         width = min(self.px(1210), int(root.winfo_screenwidth() * .94))
         height = min(self.px(760), int(root.winfo_screenheight() * .89))
@@ -117,6 +119,8 @@ class App:
             except OSError:
                 pass
         self.settings_dialog = None
+        self.settings_menu = None
+        self.about_dialog = None
         self.destination = None
         self.closing = False
         self.status = tk.StringVar(value="打开本地视频开始")
@@ -206,12 +210,13 @@ class App:
             self.header_icon = ImageTk.PhotoImage(art, master=header)
         ttk.Label(header, image=self.header_icon).pack(side="left", padx=(0, px(10)))
         ttk.Label(header, text=APP_NAME, style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text=APP_VERSION, style="Muted.TLabel").pack(side="left", padx=px(9))
+        ttk.Label(header, text=APP_DISPLAY_VERSION, style="Muted.TLabel").pack(side="left", padx=px(9))
+        self.settings_button = PillButton(header, px, "", self.show_settings_menu, parent_bg=BG,
+                                          width=44, symbol="gear")
+        self.settings_button.pack(side="right")
         self.export_button = PillButton(header, px, "导出视频", self.save_dialog,
                                         primary=True, parent_bg=BG, width=108)
-        self.export_button.pack(side="right")
-        self.settings_button = PillButton(header, px, "设置", self.show_settings, parent_bg=BG, width=65)
-        self.settings_button.pack(side="right", padx=(0, px(8)))
+        self.export_button.pack(side="right", padx=(0, px(8)))
         self.open_button = PillButton(header, px, "打开视频…", self.open_dialog, parent_bg=BG, width=104)
         self.open_button.pack(side="right", padx=(0, px(8)))
 
@@ -342,6 +347,20 @@ class App:
             entry.configure_state("normal" if valid_selection else "disabled")
         self.draw_timeline()
 
+    def show_settings_menu(self):
+        if self.settings_menu and self.settings_menu.winfo_exists():
+            self.settings_menu.dismiss()
+            return
+        self.settings_menu = DropdownMenu(self.settings_button, self.px,
+                                          (("视频处理", self.show_settings), ("关于", self.show_about)))
+
+    def show_about(self):
+        if self.about_dialog and self.about_dialog.winfo_exists():
+            self.about_dialog.lift()
+            return
+        self.pause()
+        self.about_dialog = show_about(self, APP_ICON.with_suffix(".png"))
+
     def show_settings(self):
         if self.loading or self.cancel:
             return
@@ -350,8 +369,9 @@ class App:
             return
         self.pause()
         dialog = tk.Toplevel(self.root, bg=PANEL)
+        dialog.withdraw()
         self.settings_dialog = dialog
-        dialog.title("设置")
+        dialog.title("视频处理")
         style_window(dialog)
         dialog.transient(self.root)
         dialog.resizable(False, False)
@@ -398,7 +418,13 @@ class App:
         apply.configure(state="disabled")
         PillButton(actions, px, "取消", dialog.destroy, width=65).pack(side="right", padx=px(6))
         dialog.minsize(px(405), px(120))
-        dialog.grab_set()
+        def activate(event):
+            if event.widget is dialog:
+                center_on_owner(dialog, self.root)
+                dialog.grab_set()
+
+        dialog.bind("<Map>", activate, add="+")
+        dialog.deiconify()
         processors = ()
 
         def render(items, hardware_encoding, error):
@@ -407,6 +433,8 @@ class App:
                 return
             if error:
                 details.configure(text=f"处理器检测失败：{error}")
+                dialog.update_idletasks()
+                center_on_owner(dialog, self.root)
                 return
             processors = items
             choice = next((p.device for p in processors if p.device == self.processor_id), processors[0].device)
@@ -421,6 +449,8 @@ class App:
             else:
                 encoding.set("x264")
             apply.configure(state="normal")
+            dialog.update_idletasks()
+            center_on_owner(dialog, self.root)
 
         def worker():
             try:
@@ -923,6 +953,12 @@ class App:
             elif event == "processor_choices":
                 render, items, hardware_encoding, error = args
                 render(items, hardware_encoding, error)
+            elif event == "update_ui":
+                dialog, callback, values = args
+                if dialog is self.about_dialog and dialog.winfo_exists():
+                    callback(*values)
+                    if self.closing:
+                        return
             elif event == "export_done":
                 self.finish_export(*args)
                 if self.closing:
@@ -946,6 +982,14 @@ def main():
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(APP_ID))
     root = tk.Tk()
     App(root)
+    ready = os.environ.pop("FREEMAN_UPDATE_READY", None)
+    if ready:
+        def mark_ready():
+            if root.winfo_viewable():
+                Path(ready).touch()
+            else:
+                root.after(50, mark_ready)
+        root.after_idle(mark_ready)
     root.mainloop()
 
 

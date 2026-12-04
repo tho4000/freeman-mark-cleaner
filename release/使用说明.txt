@@ -1,0 +1,8 @@
+Freeman Mark Cleaner Windows 发布版
+
+解压后双击 Freeman Mark Cleaner.exe。
+在同一目录放置 .phase02，内含本机使用的 venv 或 venv-cuda，以及 ffmpeg 和 lama-probe/assets。
+程序可以使用项目虚拟环境或旧便携包中的独立运行环境。移动标准虚拟环境时，其基础 Python 也需要可用。
+
+在齿轮菜单的「关于」里手动检查更新。程序包更新会保留 .phase02 和软件设置。
+第三方运行库和模型适用各自的许可。

@@ -1,5 +1,6 @@
 import ctypes as ct
 from ctypes import wintypes as win
+from math import cos, pi, sin
 import tkinter as tk
 from tkinter import font, ttk
 
@@ -196,10 +197,11 @@ class PillProgress(tk.Canvas):
 
 class PillButton(tk.Canvas):
     def __init__(self, parent, px, text, command, *, primary=False, compact=False,
-                 parent_bg=PANEL, width=0, accent=None, symbol=None):
+                 parent_bg=PANEL, width=0, accent=None, symbol=None, left_align=False):
         self.px = px
         self.label = text
         self.symbol = symbol
+        self.left_align = left_align
         self.command = command
         self.primary = primary
         self.accent = accent
@@ -239,7 +241,7 @@ class PillButton(tk.Canvas):
 
     def _set_size(self):
         pad = self.px(9 if self.compact else 13)
-        symbol_space = self.px(20) if self.symbol else 0
+        symbol_space = self.px(20) if self.symbol and self.label else 0
         super().configure(width=max(self.px(self.min_width), self.face.measure(self.label)+2*pad+symbol_space),
                           height=self.px(26 if self.compact else 33))
 
@@ -263,7 +265,20 @@ class PillButton(tk.Canvas):
         rounded(self, 1, 1, w-1, h-1, h/2, fill=fill,
                 outline=(self.accent or ACCENT) if focused else BORDER if not self.primary else "",
                 width=self.px(1), tags="button")
-        text_x = w/2
+        if self.symbol == "gear":
+            center_x, center_y = w/2, h/2
+            points = []
+            for tooth in range(8):
+                for offset, radius in ((-.5, 8), (-.28, 11), (.28, 11), (.5, 8)):
+                    angle = (tooth + offset) * pi/4
+                    radial = self.px(radius)
+                    points.append((center_x + cos(angle)*radial, center_y + sin(angle)*radial))
+            self.create_polygon(points, fill=ink, tags="button")
+            r = self.px(3.5)
+            self.create_oval(center_x-r, center_y-r, center_x+r, center_y+r,
+                             fill=fill, outline="", tags="button")
+            return
+        text_x = self.px(14) if self.left_align else w/2
         if self.symbol:
             left = (w - self.face.measure(self.label) - self.px(20))/2
             top = (h - self.px(14))/2
@@ -277,7 +292,8 @@ class PillButton(tk.Canvas):
                     rounded(self, left+self.px(offset), top, left+self.px(offset+4), top+self.px(14),
                             self.px(2), fill=ink, tags="button")
             text_x += self.px(10)
-        self.create_text(text_x, h/2, text=self.label, fill=ink, font=self.face, tags="button")
+        self.create_text(text_x, h/2, text=self.label, fill=ink, font=self.face,
+                         anchor="w" if self.left_align else "center", tags="button")
 
     def _hover(self, inside):
         self.hovered = inside
@@ -299,4 +315,55 @@ class PillButton(tk.Canvas):
     def _activate(self, _=None):
         if self.enabled:
             self.command()
+        return "break"
+
+
+class DropdownMenu(tk.Toplevel):
+    def __init__(self, anchor, px, actions):
+        super().__init__(anchor.winfo_toplevel(), bg=BG)
+        self.withdraw()
+        self.anchor = anchor
+        self.overrideredirect(True)
+        self.transient(anchor.winfo_toplevel())
+        panel = Panel(self, px, padding=7)
+        panel.pack(fill="both", expand=True)
+
+        def activate(command):
+            self.dismiss()
+            command()
+
+        self.rows = []
+        for label, command in actions:
+            button = PillButton(panel.content, px, label, lambda action=command: activate(action),
+                                width=152, left_align=True)
+            button.pack(fill="x", pady=px(2))
+            self.rows.append(button)
+        panel.size_to_content()
+        self.update_idletasks()
+        x = anchor.winfo_rootx() + anchor.winfo_width() - self.winfo_reqwidth()
+        y = anchor.winfo_rooty() + anchor.winfo_height() + px(6)
+        self.geometry(f"+{x}+{y}")
+        self.bind("<Escape>", self.dismiss)
+        self.bind("<ButtonPress-1>", self.dismiss_outside)
+        self.bind("<Down>", lambda _: self.step(1))
+        self.bind("<Up>", lambda _: self.step(-1))
+        self.deiconify()
+        self.update_idletasks()
+        self.grab_set()
+        self.rows[0].focus_set()
+
+    def dismiss(self, _=None):
+        self.destroy()
+        self.anchor.focus_set()
+
+    def dismiss_outside(self, event):
+        x = event.x_root - self.winfo_rootx()
+        y = event.y_root - self.winfo_rooty()
+        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
+            self.dismiss()
+
+    def step(self, delta):
+        focused = self.focus_get()
+        index = self.rows.index(focused) if focused in self.rows else 0
+        self.rows[(index+delta) % len(self.rows)].focus_set()
         return "break"

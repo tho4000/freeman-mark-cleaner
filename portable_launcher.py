@@ -5,7 +5,10 @@ import sys
 import traceback
 
 
-ROOT = Path(__file__).resolve().parent
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from release_paths import APP_DIR, RELEASE_ROOT, interpreter
 
 
 def has_nvidia_device():
@@ -18,8 +21,11 @@ def has_nvidia_device():
 
 
 def launch_runtime(runtime, action):
-    interpreter = ROOT / ".phase02" / runtime / "pythonw.exe"
-    subprocess.Popen([str(interpreter), "-B", str(Path(__file__).resolve()), action], cwd=ROOT)
+    subprocess.Popen([
+        str(interpreter(runtime)), "-E", "-B", "-c",
+        "import sys; sys.path.insert(0,sys.argv[1]); import portable_launcher; sys.argv=sys.argv[1:]; portable_launcher.run()",
+        str(APP_DIR), action,
+    ], cwd=RELEASE_ROOT or APP_DIR, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def main():
@@ -41,16 +47,16 @@ def main():
             launch_runtime("venv", "xpu")
             return
 
-    sys.path.insert(0, str(ROOT))
+    sys.path.insert(0, str(APP_DIR))
     from app import main as run_app
     run_app()
 
 
-if __name__ == "__main__":
+def run():
     try:
         main()
     except Exception:
-        log = ROOT / "startup-error.log"
+        log = (RELEASE_ROOT or APP_DIR) / "startup-error.log"
         message = "启动失败。请确认已完整解压便携包。"
         try:
             log.write_text(traceback.format_exc(), encoding="utf-8")
@@ -58,3 +64,7 @@ if __name__ == "__main__":
         except OSError:
             message += "\n\n" + traceback.format_exc().strip().splitlines()[-1]
         ctypes.windll.user32.MessageBoxW(None, message, "Freeman Mark Cleaner", 0x10)
+
+
+if __name__ == "__main__":
+    run()

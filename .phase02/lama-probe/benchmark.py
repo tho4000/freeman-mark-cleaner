@@ -8,7 +8,6 @@ import statistics
 import subprocess
 import sys
 import time
-import typing
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,7 +16,8 @@ import torch
 
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = ROOT / "assets"
+sys.path.insert(0, str(ROOT.parents[1]))
+from lama_runtime import configure_torch_runtime, load_model, predict_crop
 FFMPEG = ROOT.parent / "ffmpeg" / "ffmpeg-9.1-essentials_build" / "bin" / "ffmpeg.exe"
 SIZE = (640, 360)
 FPS = 12
@@ -64,45 +64,6 @@ def memory():
             for name in ("rss", "peak_rss", "private", "peak_commit")}
 
 
-def training_mapping(*_):
-    return {}
-
-
-def load_model(device):
-    sys.path.insert(0, str(ASSETS / "upstream"))
-    from saicinpainting.training.modules.ffc import FFCResNetGenerator
-
-    # Big LaMa preset from configs/training/big-lama.yaml, with references resolved.
-    model = FFCResNetGenerator(
-        input_nc=4, output_nc=3, ngf=64, n_downsampling=3, n_blocks=18,
-        add_out_act="sigmoid",
-        init_conv_kwargs={"ratio_gin": 0, "ratio_gout": 0, "enable_lfu": False},
-        downsample_conv_kwargs={"ratio_gin": 0, "ratio_gout": 0, "enable_lfu": False},
-        resnet_conv_kwargs={"ratio_gin": 0.75, "ratio_gout": 0.75, "enable_lfu": False},
-    )
-    checkpoint = ASSETS / "big-lama" / "models" / "best.ckpt"
-    # The original archive also stores training metadata. Restore those records
-    # into inert classes, and load the actual tensors with the restricted loader.
-    training_types = (
-        "pytorch_lightning.callbacks.model_checkpoint.ModelCheckpoint",
-        "omegaconf.base.ContainerMetadata",
-        "omegaconf.base.Metadata",
-        "omegaconf.dictconfig.DictConfig",
-        "omegaconf.listconfig.ListConfig",
-        "omegaconf.nodes.AnyNode",
-    )
-    placeholders = [(type(path.rsplit(".", 1)[-1], (), {}), path) for path in training_types]
-    with torch.serialization.safe_globals([
-        dict, list, int, typing.Any, (training_mapping, "collections.defaultdict"), *placeholders,
-    ]):
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
-    generator = {key.removeprefix("generator."): value for key, value in state.items()
-                 if key.startswith("generator.")}
-    model.load_state_dict(generator, strict=True)
-    model = model.eval().to(device)
-    return lambda image, mask: model(torch.cat((image * (1 - mask), mask), dim=1))
-
-
 def make_frames():
     x = np.linspace(0, 1, SIZE[0])
     y = np.linspace(0, 1, SIZE[1])[:, None]
@@ -141,16 +102,6 @@ def make_frames():
                                    radius=6, fill="#f05756", outline="white", width=1)
             draw.text((x0 + w / 2, y0 + h / 2), "DEMO", anchor="mm", font=label, fill="white")
         yield np.asarray(clean), np.asarray(marked), active
-
-
-@torch.inference_mode()
-def predict_crop(model, rgb, mask, device):
-    tensor = torch.from_numpy(rgb.transpose(2, 0, 1).copy()).unsqueeze(0).to(device, torch.float32) / 255
-    mask_tensor = torch.from_numpy(mask.astype(np.float32, copy=False)[None, None]).to(device)
-    result = model(tensor, mask_tensor)[0].permute(1, 2, 0).cpu().numpy()
-    if not np.isfinite(result).all():
-        raise ValueError("LaMa produced non-finite values")
-    return (result.clip(0, 1) * 255).round().astype(np.uint8)
 
 
 def inpaint(model, image, segment, device):
@@ -209,14 +160,6 @@ def summarize(samples):
         "median_frame_ms": 1000 * statistics.median(row["seconds"] for row in samples),
         "inference_seconds": sum(row["seconds"] for row in samples),
     }
-
-
-def configure_torch_runtime(device):
-    torch.set_num_threads(4)
-    if torch.device(device).type == "cuda":
-        torch.backends.fp32_precision = "ieee"
-        torch.backends.cuda.matmul.fp32_precision = "ieee"
-        torch.backends.cudnn.fp32_precision = "ieee"
 
 
 def benchmark(device, smoke):

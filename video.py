@@ -2,20 +2,18 @@ from collections import deque
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
-import importlib.util
 import json
 import math
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 from typing import Protocol
 
 import cv2
 import numpy as np
 
-RUNTIME = Path(__file__).resolve().parent / ".phase02"
+from release_paths import RUNTIME
 FFMPEG = next((RUNTIME / "ffmpeg").glob("*/bin/ffmpeg.exe"), RUNTIME / "ffmpeg/bin/ffmpeg.exe")
 FFPROBE = FFMPEG.with_name("ffprobe.exe")
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -204,15 +202,12 @@ class Lama:
     context_frames = 0
 
     def __init__(self, device):
+        from lama_runtime import configure_torch_runtime, load_model, predict_crop
+
         self.device = device
-        path = RUNTIME / "lama-probe" / "benchmark.py"
-        spec = importlib.util.spec_from_file_location("phase0_lama", path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        module.configure_torch_runtime(device)
-        self.predict_crop = module.predict_crop
-        self.model = module.load_model(device)
+        configure_torch_runtime(device)
+        self.predict_crop = predict_crop
+        self.model = load_model(device)
 
     def repair(self, rgb, mask):
         return np.stack([self.predict_crop(self.model, frame, hole, self.device)
