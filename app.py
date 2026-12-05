@@ -18,8 +18,8 @@ from update_ui import show_about
 from ui import (ACCENT, BG, BORDER, COLORS, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
                 DropdownMenu, Panel, PillButton, PillProgress, center_on_owner, style_window)
 from video import (
-    RUNTIME, ExportCancelled, Mask, available_processors, edge_frame, export,
-    nvenc_available, open_media, parse_time, preview, timestamp,
+    RUNTIME, ExportCancelled, Mask, MissingRuntime, available_processors, edge_frame, export,
+    nvenc_available, open_media, parse_time, preview, require_video_tools, timestamp,
 )
 
 
@@ -364,6 +364,8 @@ class App:
     def show_settings(self):
         if self.loading or self.cancel:
             return
+        if not self.can_open_video():
+            return
         if self.settings_dialog and self.settings_dialog.winfo_exists():
             self.settings_dialog.lift()
             return
@@ -431,6 +433,10 @@ class App:
             nonlocal processors
             if not dialog.winfo_exists():
                 return
+            if isinstance(error, MissingRuntime):
+                dialog.destroy()
+                self.show_missing_runtime()
+                return
             if error:
                 details.configure(text=f"处理器检测失败：{error}")
                 dialog.update_idletasks()
@@ -458,12 +464,48 @@ class App:
                 hardware_encoding = any(p.device.startswith("cuda:") for p in items) and nvenc_available()
                 self.events.put(("processor_choices", render, items, hardware_encoding, None))
             except (ImportError, OSError, RuntimeError) as error:
-                self.events.put(("processor_choices", render, (), False, str(error)))
+                self.events.put(("processor_choices", render, (), False, error))
 
         Thread(target=worker, daemon=True).start()
 
+    def show_missing_runtime(self):
+        self.status.set("尚未安装运行依赖包，无法修复视频。")
+        dialog = tk.Toplevel(self.root, bg=BG)
+        dialog.withdraw()
+        dialog.title("运行依赖")
+        style_window(dialog)
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        px = self.px
+        panel = Panel(dialog, px, padding=20)
+        panel.pack(padx=px(9), pady=px(9))
+        ttk.Label(panel.content, text=self.status.get(), style="Heading.TLabel",
+                  wraplength=px(360)).pack(pady=(0, px(16)))
+        close = PillButton(panel.content, px, "确定", dialog.destroy, primary=True, width=100)
+        close.pack()
+        panel.size_to_content()
+        dialog.update_idletasks()
+
+        def activate(event):
+            if event.widget is dialog:
+                dialog.after_idle(center_on_owner, dialog, self.root)
+                dialog.grab_set()
+                close.focus_set()
+
+        dialog.bind("<Map>", activate, add="+")
+        dialog.deiconify()
+
+    def can_open_video(self):
+        try:
+            require_video_tools()
+        except MissingRuntime:
+            self.show_missing_runtime()
+            return False
+        return True
+
     def open_dialog(self):
-        if self.loading or self.cancel:
+        if self.loading or self.cancel or not self.can_open_video():
             return
         path = filedialog.askopenfilename(parent=self.root, title="打开视频",
                                           filetypes=[("视频", "*.mp4 *.mkv *.mov *.m4v *.avi *.webm *.ts"),
@@ -852,7 +894,7 @@ class App:
             except ExportCancelled:
                 self.events.put(("export_done", None, None))
             except Exception as error:
-                self.events.put(("export_done", None, str(error)))
+                self.events.put(("export_done", None, error))
         Thread(target=worker, daemon=True).start()
 
     def request_cancel(self):
@@ -873,9 +915,11 @@ class App:
         self.refresh_controls()
         if self.closing:
             self.root.destroy()
+        elif isinstance(error, MissingRuntime):
+            self.show_missing_runtime()
         elif error:
             self.status.set("导出失败")
-            messagebox.showerror("导出失败", error, parent=self.root)
+            messagebox.showerror("导出失败", str(error), parent=self.root)
         elif result:
             timing = " · 已对齐时间戳" if result["normalized"] else ""
             device = f" · {result['processor']}" if result["processor"] else ""

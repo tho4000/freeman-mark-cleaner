@@ -8,6 +8,8 @@ from release_paths import RUNTIME
 
 
 ASSETS = RUNTIME / "lama-probe" / "assets"
+UPSTREAM = ASSETS / "upstream"
+CHECKPOINT = ASSETS / "big-lama" / "models" / "best.ckpt"
 
 
 def configure_torch_runtime(device):
@@ -23,7 +25,7 @@ def training_mapping(*_):
 
 
 def load_model(device):
-    sys.path.insert(0, str(ASSETS / "upstream"))
+    sys.path.insert(0, str(UPSTREAM))
     from saicinpainting.training.modules.ffc import FFCResNetGenerator
 
     # Big LaMa preset from configs/training/big-lama.yaml, with references resolved.
@@ -34,7 +36,6 @@ def load_model(device):
         downsample_conv_kwargs={"ratio_gin": 0, "ratio_gout": 0, "enable_lfu": False},
         resnet_conv_kwargs={"ratio_gin": 0.75, "ratio_gout": 0.75, "enable_lfu": False},
     )
-    checkpoint = ASSETS / "big-lama" / "models" / "best.ckpt"
     # The original archive also stores training metadata. Restore those records
     # into inert classes, and load the actual tensors with the restricted loader.
     training_types = (
@@ -49,7 +50,7 @@ def load_model(device):
     with torch.serialization.safe_globals([
         dict, list, int, typing.Any, (training_mapping, "collections.defaultdict"), *placeholders,
     ]):
-        state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
+        state = torch.load(CHECKPOINT, map_location="cpu", weights_only=True)["state_dict"]
     generator = {key.removeprefix("generator."): value for key, value in state.items()
                  if key.startswith("generator.")}
     model.load_state_dict(generator, strict=True)

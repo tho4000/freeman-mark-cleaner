@@ -27,4 +27,11 @@
 - 0.21 已在 155H 的两个普通窗口位置和最大化状态验证导出完成弹窗居中。礼花基准尺寸为 64 × 64，版本记录见 `README.md`。
 - 用户已在 0.21 轻量 EXE 确认线上检查更新能显示「当前已是最新版本」。0.21 也已在 155H 验证 XPU 短片导出和本机 HTTPS 签名更新重启。
 - 0.22 beta 已构建在 `dist/exe/beta/`，在 155H 验证了新目录启动、双遮罩 XPU 短片导出和 AAC 数据保持。RTX 5080 尚待复测。
-- GitHub 已发布该包，实际标签为 `0.22`。旧清单使用 `v0.22-beta` 路径，导致下载 404。已按实际标签重新签署 `dist/exe/beta/update.json`，公开 ZIP 已下载并通过 SHA-256 核验。待用新版清单替换 GitHub 上的同名附件。
+- GitHub 已发布该包，实际标签为 `0.22`。旧清单使用 `v0.22-beta` 路径，导致下载 404。已按实际标签重新签署 `dist/exe/beta/update.json`，线上清单的 SHA-256 与修正后的本地文件一致。尚未从旧版客户端复测线上更新。
+- 2026-12-04 发布核查：GitHub 上 0.22 的两个轻量 ZIP 的 SHA-256 与本地一致，包内无 FFmpeg、LaMa 权重或 Python 运行环境。公开发布列表目前仅有 0.21 和 0.22 的轻量附件。0.22 标签指向 `db42500`，后续发布时核对标签与构建提交是否对应。建议为 LaMa 补丁补充上游许可和修改说明，全量便携包公开分发前另行核对 FFmpeg 对应源码、模型权重和运行库的再分发条款。
+- LaMa 源码固定提交 `786f593` 的 Apache 2.0 已核实。上游 [#230](https://github.com/advimman/lama/issues/230) 对权重许可的答复指向仓库 Apache 2.0，但未明确点名 Big LaMa 的 `best.ckpt`。截至 2026-12-04，未找到明确涵盖该权重商业使用及再分发的官方声明，见 [#366](https://github.com/advimman/lama/issues/366)。建议轻量版继续由用户按上游说明自行下载，公开打包前取得明确确认。
+- 本机 `ffmpeg -version` 和 `ffmpeg -L` 确认项目使用 Gyan 的 `9.1-essentials_build`，启用了 `--enable-gpl --enable-version3 --enable-libx264`，二进制按 GPLv3 或更新版本许可。`pack_portable.py` 会复制 EXE、许可证和说明，尚未核对与这份构建匹配的完整对应源码。公开全量包时需按 GPLv3 第 6 条落实源码提供方式。
+- 新版轻量 EXE 优先用 `.phase02/` 中可用的 Python，随包的 `ui-runtime/` 用于备用启动。换机时随 EXE 保留该目录。首次切换需完整 Windows x64 ZIP，应用内更新 ZIP 只替换版本目录。
+- 在 155H、200% 缩放下，已从独立解压目录验证无 `.phase02` 和虚拟环境基础 Python 路径失效时均能直接进入主窗口。「关于」可打开，使用缺依赖的视频功能时弹出居中提示，关闭提示后留在主窗口。XPU 双遮罩 6 秒短片修复了 12 帧，AAC 流 SHA-256 一致。
+- `dist/exe/dependency-preview/` 是弹窗居中修正后的早期验收包，`missing-runtime-test/` 是验证启动用的首轮构建。当前交付以 `dist/exe/0.22-dependency-startup/` 为准。
+- 2026-12-05 本地重打包保留 0.22 beta，生成完整 Windows x64 ZIP、更新 ZIP 和签名 `update.json`，均未上传。已用客户端逻辑验证签名、版本、更新 ZIP 字节数、SHA-256 和解包内容。在 155H 验证完整包解压后可在无 `.phase02` 时启动。打包模块试读并预览了 15 分钟自制片，XPU 双遮罩 6 秒短片修复 12 帧且 AAC 数据一致。RTX 5080 未复测。清单使用实际的 `0.22` 标签路径，同版本客户端不会触发更新。

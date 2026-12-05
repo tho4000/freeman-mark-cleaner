@@ -30,7 +30,15 @@ internal static class Launcher
         string portable = Path.Combine(folder, "pythonw.exe");
         if (File.Exists(portable)) return portable;
         string venv = Path.Combine(folder, "Scripts", "pythonw.exe");
-        return File.Exists(venv) ? venv : null;
+        string config = Path.Combine(folder, "pyvenv.cfg");
+        if (!File.Exists(venv) || !File.Exists(config)) return null;
+        foreach (string line in File.ReadLines(config))
+        {
+            string[] entry = line.Split(new[] { '=' }, 2);
+            if (entry.Length == 2 && entry[0].Trim().Equals("home", StringComparison.OrdinalIgnoreCase))
+                return File.Exists(Path.Combine(entry[1].Trim(), "pythonw.exe")) ? venv : null;
+        }
+        return null;
     }
 
     private static bool Verify(string payloadFile, string signatureFile)
@@ -69,8 +77,13 @@ internal static class Launcher
                 if (python != null) backend = "cuda";
             }
             if (python == null) python = FindPython(root, "venv");
-            if (python == null) throw new FileNotFoundException("请在程序根目录的 .phase02 中准备对应的 Python 运行环境。");
             if (!File.Exists(Path.Combine(app, "version.txt"))) throw new FileNotFoundException("缺少程序文件，请完整解压发布包。");
+            if (python == null)
+            {
+                python = Path.Combine(root, "ui-runtime", "pythonw.exe");
+                backend = "ui";
+                if (!File.Exists(python)) throw new FileNotFoundException("缺少界面运行文件，请完整解压发布包。");
+            }
 
             var start = new ProcessStartInfo(python,
                 "-E -B -c \"import sys; sys.path.insert(0,sys.argv[1]); import portable_launcher; sys.argv=sys.argv[1:]; portable_launcher.run()\" \"" + app + "\" " + backend);

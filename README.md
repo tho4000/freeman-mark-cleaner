@@ -6,6 +6,7 @@ Codex开发的 Windows 桌面程序。使用项目内的 Big LaMa 和 FFmpeg，�
 
 ## 版本记录
 
+- **待发布的 EXE 更新** — 新增随包提供的 `ui-runtime/`。缺少视频处理依赖时仍可进入主界面和「关于」，使用需要依赖的视频功能时会显示居中提示。
 - **0.22 beta** — 放大实心设置齿轮并移至导出按钮右侧，改用深色圆角下拉菜单。视频处理窗口相对主窗口居中。
 - **0.21** — 新增无黑窗的轻量 EXE、齿轮菜单和签名更新。导出完成弹窗以主窗口为基准居中，3D 礼花缩至 64 × 64 基准像素。新增 `AGENTS.md` 交接说明。
 - **0.2** — 统一深色标题栏，更新软件图标与播放、暂停图形，并在 README 加入主界面截图。
@@ -17,7 +18,12 @@ Codex开发的 Windows 桌面程序。使用项目内的 Big LaMa 和 FFmpeg，�
 
 **开发目录**使用 `Start-MVP.cmd` 启动已有项目虚拟环境。通过「齿轮 → 视频处理」可选择 CPU 或当前运行环境识别到的显卡。设备选择保存在对应的运行环境目录。
 
-**轻量 EXE 发布版**解压后运行 `Freeman Mark Cleaner.exe`。把目标机器的运行环境放在 EXE 同级的 `.phase02` 下。程序包包含图标和编译后的应用模块，后端环境另行准备。点右上角齿轮可打开「视频处理」或「关于」，在「关于」可手动检查、下载和安装应用更新。
+**轻量 EXE**请完整解压 Windows x64 ZIP，再运行 `Freeman Mark Cleaner.exe`。右上角齿轮可打开「视频处理」或「关于」，在「关于」可手动检查、下载和安装应用更新。
+
+支持缺依赖启动的 EXE 使用两个与 EXE 同级的目录。
+
+- `.phase02/` 存放本机的 XPU 或 CUDA Python 环境、FFmpeg 和 Big LaMa。启动器优先使用其中可用的 Python 环境。准备好视频处理依赖后，重新启动软件。
+- `ui-runtime/` 随完整 ZIP 提供，包含用于界面的 Python、Tk 和 Pillow。缺少 `.phase02` 或其中的虚拟环境找不到基础 Python 时，EXE 可用它直接打开主界面和「关于」。使用缺少依赖的视频功能时才会显示「尚未安装运行依赖包，无法修复视频。」即使本机已配置好 `.phase02`，也建议保留 `ui-runtime/`，迁移时随 EXE 一起复制。
 
 FFmpeg 位于 .phase02/ffmpeg，Big LaMa 权重位于 .phase02/lama-probe/assets。模型在首次修复导出时加载。启动和导出无需联网。
 
@@ -67,7 +73,7 @@ git -C .phase02/lama-probe/assets/upstream apply $patch
 
 ## 构建和发布轻量 EXE
 
-用现有 Windows x64 Python 3.14 环境运行构建脚本。Cython 和 LLVM-MinGW 只用于构建。将 `llvm-mingw-20261202-ucrt-x86_64.zip` 解压到 `.phase02/release-build-tools/`，保留其中的工具链目录。启动器和签名工具使用 Windows 自带 .NET Framework 的 C# 编译器。 [LLVM-MinGW 发布页](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261202)
+用已安装 Pillow、带 Tk 的 Windows x64 Python 3.14 环境运行构建脚本。Cython 和 LLVM-MinGW 只用于构建。将 `llvm-mingw-20261202-ucrt-x86_64.zip` 解压到 `.phase02/release-build-tools/`，保留其中的工具链目录。启动器和签名工具使用 Windows 自带 .NET Framework 的 C# 编译器。 [LLVM-MinGW 发布页](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261202)
 
 ```powershell
 $python = '.phase02/venv/Scripts/python.exe'
@@ -83,6 +89,8 @@ $feedUrl = 'https://github.com/tho4000/freeman-mark-cleaner/releases/latest/down
 ```
 
 `$feedUrl` 是公开 HTTPS 更新清单的地址。构建脚本在 `dist/exe/` 输出可首次安装的轻量 ZIP，以及只包含程序和界面资源的 `*-update.zip`。后端依赖和个人设置继续保存在 `.phase02`。程序版本目录可独立切换，更新后等待新版主窗口确认启动，启动失败时切回上个版本。
+
+首次切换到支持缺依赖启动的版本时，请使用完整的 Windows x64 ZIP。完整包提供新版 EXE 和 `ui-runtime/`，应用内更新 ZIP 只替换版本目录。完整包、更新 ZIP 和签名清单已在本地生成于 `dist/exe/0.22-dependency-startup/`，软件仍显示 0.22 beta。GitHub 上已发布的 0.22 beta 使用此前的启动器。检查更新只识别版本号更高的包，因此已安装 0.22 的用户需要手动切换。
 
 ### 签名更新清单
 

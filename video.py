@@ -8,12 +8,12 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-from typing import Protocol
-
-import cv2
-import numpy as np
+from typing import Protocol, TYPE_CHECKING
 
 from release_paths import RUNTIME
+
+if TYPE_CHECKING:
+    import numpy as np
 FFMPEG = next((RUNTIME / "ffmpeg").glob("*/bin/ffmpeg.exe"), RUNTIME / "ffmpeg/bin/ffmpeg.exe")
 FFPROBE = FFMPEG.with_name("ffprobe.exe")
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -22,6 +22,15 @@ FF = [str(FFMPEG), "-hide_banner", "-loglevel", "error", "-nostdin"]
 
 class ExportCancelled(Exception):
     pass
+
+
+class MissingRuntime(RuntimeError):
+    pass
+
+
+def require_video_tools():
+    if not (FFMPEG.is_file() and FFPROBE.is_file()):
+        raise MissingRuntime()
 
 
 @dataclass(frozen=True)
@@ -155,7 +164,7 @@ def preview(media, seconds, max_width=1920):
 class InpaintBackend(Protocol):
     context_frames: int
 
-    def repair(self, rgb: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    def repair(self, rgb: "np.ndarray", mask: "np.ndarray") -> "np.ndarray":
         """Repair uint8 RGB frames (T,H,W,3) using binary masks (T,H,W).
 
         The exporter provides up to context_frames neighbors on either side
@@ -171,7 +180,10 @@ class Processor:
 
 @lru_cache(maxsize=1)
 def available_processors():
-    import torch
+    try:
+        import torch
+    except (ImportError, OSError) as error:
+        raise MissingRuntime() from error
 
     processors = []
     for kind in ("cuda", "xpu"):
@@ -202,14 +214,24 @@ class Lama:
     context_frames = 0
 
     def __init__(self, device):
-        from lama_runtime import configure_torch_runtime, load_model, predict_crop
+        try:
+            from lama_runtime import CHECKPOINT, UPSTREAM, configure_torch_runtime, load_model, predict_crop
+        except (ImportError, OSError) as error:
+            raise MissingRuntime() from error
+        if not CHECKPOINT.is_file() or not (UPSTREAM / "saicinpainting/training/modules/ffc.py").is_file():
+            raise MissingRuntime()
 
         self.device = device
         configure_torch_runtime(device)
         self.predict_crop = predict_crop
-        self.model = load_model(device)
+        try:
+            self.model = load_model(device)
+        except ImportError as error:
+            raise MissingRuntime() from error
 
     def repair(self, rgb, mask):
+        import numpy as np
+
         return np.stack([self.predict_crop(self.model, frame, hole, self.device)
                          for frame, hole in zip(rgb, mask)])
 
@@ -224,6 +246,8 @@ def backend(name, device=None) -> InpaintBackend:
 
 
 def _planes(raw, media):
+    import numpy as np
+
     n = media.width * media.height
     pixels = np.frombuffer(raw, dtype=np.uint8)
     return (pixels[:n].reshape(media.height, media.width),
@@ -231,6 +255,9 @@ def _planes(raw, media):
 
 
 def _repair_frame(window, center, media, masks, model):
+    import cv2
+    import numpy as np
+
     sources = [_planes(raw, media) for raw in window]
     repaired = bytearray(window[center])
     target = _planes(repaired, media)
@@ -347,6 +374,10 @@ def _source_video_stats(media, temporary, cancel):
 def _prepare_frames(media, spans, model, count, normalized, temporary, progress, cancel, processor,
                     *, nvenc_bitrate=None):
     _check_cancel(cancel)
+    if model is not None:
+        import cv2
+
+        cv2.setNumThreads(2)
     cadence = (f"setpts=PTS-STARTPTS,fps={media.rate}:start_time=0,tpad=stop_mode=clone:stop_duration=1,"
                if normalized else "")
     cap = ["-frames:v", str(count)] if normalized else []
@@ -374,7 +405,6 @@ def _prepare_frames(media, spans, model, count, normalized, temporary, progress,
                        "-color_range", "tv", "-colorspace", "smpte170m",
                        "-video_track_timescale", str(media.track_timescale)]
     context = model.context_frames if model is not None else 0
-    cv2.setNumThreads(2)
     with (temporary / "decode.log").open("w+b") as read_log, (temporary / "encode.log").open("w+b") as write_log:
         with subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=read_log, creationflags=FLAGS) as reader:
             try:
@@ -460,6 +490,12 @@ def _match_bitrate(media, frames, bitrate, count, temporary, progress, cancel):
 
 
 def export(media, masks, destination, progress, cancel, backend_name="lama", processor_id=None, *, encoding="x264"):
+    require_video_tools()
+    if masks:
+        try:
+            import cv2
+        except (ImportError, OSError) as error:
+            raise MissingRuntime() from error
     if media.path.resolve() == destination.resolve():
         raise ValueError("请选择不同的输出文件，以保留源视频。")
     suffix = destination.suffix.lower()

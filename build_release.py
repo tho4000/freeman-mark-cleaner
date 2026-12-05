@@ -72,6 +72,32 @@ def build_launcher(destination, public_key, temporary, release_version):
          f"/resource:{public_key},Freeman.UpdateKey.xml", ROOT / "release/Launcher.cs", info])
 
 
+def build_ui_runtime(destination):
+    from importlib.metadata import distribution
+
+    base = Path(sys.base_prefix)
+    python = f"python{sys.version_info.major}{sys.version_info.minor}"
+    destination.mkdir()
+    for filename in ("pythonw.exe", "python3.dll", f"{python}.dll", "vcruntime140.dll",
+                     "vcruntime140_1.dll", "LICENSE.txt"):
+        shutil.copy2(base / filename, destination)
+    shutil.copytree(base / "DLLs", destination / "DLLs",
+                    ignore=shutil.ignore_patterns("_test*.pyd", "*.ico", "*.cat"))
+    shutil.copytree(base / "Lib", destination / "Lib", ignore=shutil.ignore_patterns(
+        "__pycache__", "site-packages", "test", "ensurepip", "idlelib", "turtledemo"))
+    shutil.copytree(base / "tcl", destination / "tcl",
+                    ignore=shutil.ignore_patterns("*.lib", "nmake"))
+    (destination / f"{python}._pth").write_text("Lib\nDLLs\nLib/site-packages\n", encoding="ascii")
+    site_packages = destination / "Lib/site-packages"
+    pillow = distribution("Pillow")
+    for entry in pillow.files:
+        if entry.parts[0] == "PIL" or entry.parts[0].lower().startswith("pillow"):
+            if entry.suffix != ".pyc":
+                target = site_packages / entry
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(pillow.locate_file(entry), target)
+
+
 def build(output, version, public_key, feed):
     output.mkdir(parents=True, exist_ok=True)
     label = APP_DISPLAY_VERSION.replace(" ", "-") if version == APP_VERSION else version
@@ -92,6 +118,7 @@ def build(output, version, public_key, feed):
         (program / "version.txt").write_text(version + "\n", encoding="ascii")
         build_modules(program, temporary)
         build_launcher(staging / EXE_NAME, public_key, temporary, version)
+        build_ui_runtime(staging / "ui-runtime")
         (staging / "current-version.txt").write_text(version + "\n", encoding="ascii")
         (staging / "update-settings.json").write_text(json.dumps({"manifest_url": feed}, indent=2)+"\n",
                                                      encoding="utf-8")
