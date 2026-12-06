@@ -1,6 +1,6 @@
 Freeman Mark Cleaner Windows 0.3
 
-完整解压后运行 Freeman Mark Cleaner.exe。
+增加遮罩框拖动和关键帧处理。
 ui-runtime 是随包提供的界面运行环境。
 从旧版首次切换到缺依赖可启动的版本时，请使用此完整 ZIP。
 模型及后端依赖包：在同一目录放置 .phase02，内含本机使用的 venv 或 venv-cuda，以及 ffmpeg 和 lama-probe/assets。
