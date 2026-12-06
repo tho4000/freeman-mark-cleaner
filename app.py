@@ -1,4 +1,5 @@
 import ctypes
+from dataclasses import dataclass, replace
 from io import BytesIO
 import os
 from pathlib import Path
@@ -12,13 +13,12 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from playback import Playback
-from release_paths import APP_DISPLAY_VERSION
 from timeline import Timeline
 from update_ui import show_about
-from ui import (ACCENT, BG, BORDER, COLORS, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
-                DropdownMenu, Panel, PillButton, PillProgress, center_on_owner, style_window)
+from ui import (ACCENT, BG, BORDER, FG, FIELD, MASK_ACCENT, MUTED, PANEL, STAGE,
+                DropdownMenu, Panel, PillButton, PillProgress, center_on_owner, mask_color, style_window)
 from video import (
-    RUNTIME, ExportCancelled, Mask, MissingRuntime, available_processors, edge_frame, export,
+    RUNTIME, ExportCancelled, Keyframe, Mask, MissingRuntime, available_processors, edge_frame, export,
     nvenc_available, open_media, parse_time, preview, require_video_tools, timestamp,
 )
 
@@ -27,6 +27,20 @@ APP_NAME = "Freeman Mark Cleaner"
 APP_ID = "Freeman.MarkCleaner"
 APP_ICON = Path(__file__).resolve().parent / "assets" / "freeman-mark-cleaner-3d.ico"
 EXPORT_ART = APP_ICON.with_name("export-confetti-3d.png")
+PREVIEW_CORNERS = ((-1, -1), (1, -1), (-1, 1), (1, 1))
+PREVIEW_CURSORS = {
+    (-1, -1): "size_nw_se", (1, 1): "size_nw_se",
+    (1, -1): "size_ne_sw", (-1, 1): "size_ne_sw", (0, 0): "fleur",
+}
+
+
+@dataclass(frozen=True)
+class PreviewDrag:
+    key: int
+    frame: int
+    corner: tuple[int, int]
+    pointer: tuple[float, float]
+    box: tuple[int, int, int, int]
 
 
 class TimeEntry(ttk.Frame):
@@ -75,11 +89,12 @@ class TimeEntry(ttk.Frame):
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, warm_processors=False):
         self.root = root
+        self.warm_processors = warm_processors
         self.display_scale = root.winfo_fpixels("1i") / 96
-        root.title(f"{APP_NAME} {APP_DISPLAY_VERSION}")
-        style_window(root, APP_ICON)
+        root.title(APP_NAME)
+        style_window(root, APP_ICON, show_caption=True)
         width = min(self.px(1210), int(root.winfo_screenwidth() * .94))
         height = min(self.px(760), int(root.winfo_screenheight() * .89))
         root.geometry(f"{width}x{height}")
@@ -92,7 +107,10 @@ class App:
         self.serial = 0
         self.selected = None
         self.redraw_mask = False
+        self.new_mask_draw = False
         self.drag = None
+        self.preview_drag = None
+        self.preview_boxes = {}
         self.frame = 0
         self.shown = None
         self.image = None
@@ -125,10 +143,8 @@ class App:
         self.closing = False
         self.status = tk.StringVar(value="打开本地视频开始")
         self.file_title = tk.StringVar(value="未导入视频")
-        self.file_details = tk.StringVar(value="")
-        self.clock = tk.StringVar(value="00:00:00.000")
+        self.duration_text = tk.StringVar(value="/ 00:00:00.000")
         self.jump_value = tk.StringVar(value="00:00:00.000")
-        self.fields = [tk.StringVar() for _ in range(4)]
         self.configure_style()
         self.build()
         self.bind_transport_shortcut()
@@ -145,6 +161,7 @@ class App:
         self.root.bind_class(tag, "<KeyPress-space>", self.press_space)
         self.root.bind_class(tag, "<KeyRelease-space>", self.release_space)
         self.root.bind_class(tag, "<FocusOut>", self.release_space)
+        self.root.bind_class(tag, "<MouseWheel>", self.dismiss_settings_on_scroll)
         pending = [self.root]
         while pending:
             widget = pending.pop()
@@ -172,7 +189,7 @@ class App:
         style.configure("Muted.TLabel", background=BG, foreground=MUTED)
         style.configure("PanelMuted.TLabel", background=PANEL, foreground=MUTED)
         style.configure("Timecode.TLabel", background=PANEL, foreground=FG, font=("Segoe UI", 11, "bold"))
-        style.configure("Title.TLabel", font=("Microsoft YaHei UI", 17, "bold"))
+        style.configure("File.TLabel", font=("Microsoft YaHei UI", 12, "bold"))
         style.configure("Heading.TLabel", background=PANEL, font=("Microsoft YaHei UI", 12, "bold"))
         style.configure("Completion.TLabel", background=PANEL, font=("Microsoft YaHei UI", 18, "bold"))
         px = self.px
@@ -196,21 +213,15 @@ class App:
         style.configure("Treeview.Heading", background=PANEL, foreground=MUTED, padding=self.px(5),
                         bordercolor=BORDER, lightcolor=PANEL, darkcolor=PANEL)
         style.map("Treeview.Heading", background=[("active", FIELD)])
-        style.map("Treeview", background=[("selected", "#483d26")], foreground=[("selected", MASK_ACCENT)])
+        style.map("Treeview", background=[("selected", MASK_ACCENT)], foreground=[("selected", STAGE)])
         style.configure("TScrollbar", background="#3c4a5a", troughcolor=STAGE, arrowcolor=MUTED,
                         bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL, borderwidth=0)
         style.map("TScrollbar", background=[("active", "#536477")])
 
     def build(self):
         px = self.px
-        header = ttk.Frame(self.root, padding=(px(16), px(11)))
+        header = ttk.Frame(self.root, padding=(px(16), px(5)))
         header.pack(fill="x")
-        with Image.open(APP_ICON.with_suffix(".png")) as art:
-            art.thumbnail((px(36), px(36)), Image.Resampling.LANCZOS)
-            self.header_icon = ImageTk.PhotoImage(art, master=header)
-        ttk.Label(header, image=self.header_icon).pack(side="left", padx=(0, px(10)))
-        ttk.Label(header, text=APP_NAME, style="Title.TLabel").pack(side="left")
-        ttk.Label(header, text=APP_DISPLAY_VERSION, style="Muted.TLabel").pack(side="left", padx=px(9))
         self.settings_button = PillButton(header, px, "", self.show_settings_menu, parent_bg=BG,
                                           width=44, symbol="gear")
         self.settings_button.pack(side="right")
@@ -220,6 +231,9 @@ class App:
         self.open_button = PillButton(header, px, "打开视频…", self.open_dialog, parent_bg=BG, width=104)
         self.open_button.pack(side="right", padx=(0, px(8)))
 
+        ttk.Label(header, textvariable=self.file_title, style="File.TLabel").pack(
+            side="left", fill="x", expand=True, padx=(0, px(8)))
+
         body = ttk.Frame(self.root, padding=(px(16), 0))
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
@@ -227,33 +241,31 @@ class App:
         preview_panel = Panel(body, px)
         preview_panel.grid(row=0, column=0, sticky="nsew", padx=(0, px(12)))
         left = preview_panel.content
-        left.rowconfigure(1, weight=1)
+        left.rowconfigure(0, weight=1)
         left.columnconfigure(0, weight=1)
-        info = ttk.Frame(left, style="Panel.TFrame")
-        info.grid(row=0, sticky="ew", pady=(0, px(7)))
-        ttk.Label(info, textvariable=self.file_title, style="Heading.TLabel").pack(side="left")
-        ttk.Label(info, textvariable=self.file_details, style="PanelMuted.TLabel").pack(side="right")
         self.canvas = tk.Canvas(left, bg=STAGE, width=1, height=1, highlightthickness=0, cursor="crosshair")
-        self.canvas.grid(row=1, sticky="nsew")
+        self.canvas.grid(row=0, sticky="nsew")
         self.empty_open = PillButton(self.canvas, px, "打开视频…", self.open_dialog, primary=True,
                                       parent_bg=STAGE, width=116)
-        self.canvas.bind("<Configure>", lambda _: self.draw_frame())
+        self.canvas.bind("<Configure>", lambda _: self.resize_preview())
         self.canvas.bind("<ButtonPress-1>", self.begin_draw)
         self.canvas.bind("<B1-Motion>", self.move_draw)
         self.canvas.bind("<ButtonRelease-1>", self.finish_draw)
+        self.canvas.bind("<Motion>", self.hover_preview)
+        self.canvas.bind("<Escape>", lambda _: self.resize_preview())
         transport = ttk.Frame(left, style="Panel.TFrame")
-        transport.grid(row=2, sticky="ew", pady=(px(8), 0))
-        self.play_button = PillButton(transport, px, "播放", self.toggle_play, primary=True, width=76, symbol="play")
-        self.play_button.pack(side="left", padx=(0, px(6)))
+        transport.grid(row=1, sticky="ew", pady=(px(8), 0))
         self.previous = PillButton(transport, px, "前一帧", lambda: self.step(-1), compact=True)
         self.previous.pack(side="left", padx=(0, px(4)))
+        self.play_button = PillButton(transport, px, "播放", self.toggle_play, width=76, symbol="play")
+        self.play_button.pack(side="left", padx=(0, px(4)))
         self.next = PillButton(transport, px, "后一帧", lambda: self.step(1), compact=True)
         self.next.pack(side="left")
-        ttk.Label(transport, textvariable=self.clock, style="Timecode.TLabel").pack(side="left", padx=px(10))
-        self.jump = ttk.Entry(transport, width=15, textvariable=self.jump_value)
-        self.jump.pack(side="right")
+        self.jump = ttk.Entry(transport, width=15, textvariable=self.jump_value, justify="center")
+        self.jump.pack(side="left", padx=(px(10), px(6)))
+        self.jump.bind("<FocusIn>", lambda _: self.pause())
         self.jump.bind("<Return>", lambda _: self.jump_to_time())
-        ttk.Label(transport, text="跳转", style="PanelMuted.TLabel").pack(side="right", padx=px(6))
+        ttk.Label(transport, textvariable=self.duration_text, style="PanelMuted.TLabel").pack(side="left")
 
         inspector = Panel(body, px)
         inspector.grid(row=0, column=1, sticky="nsew")
@@ -261,7 +273,7 @@ class App:
         masks_header = ttk.Frame(right, style="Panel.TFrame")
         masks_header.pack(fill="x", pady=(0, px(6)))
         ttk.Label(masks_header, text="遮罩", style="Heading.TLabel").pack(side="left")
-        self.new_button = PillButton(masks_header, px, "+ 新建", self.new_mask, compact=True, accent=MASK_ACCENT)
+        self.new_button = PillButton(masks_header, px, "+ 添加遮罩", self.new_mask, compact=True, accent=MASK_ACCENT)
         self.new_button.pack(side="right")
         listing = ttk.Frame(right, style="Panel.TFrame")
         listing.pack(fill="x")
@@ -276,54 +288,47 @@ class App:
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.bind("<<TreeviewSelect>>", self.select_mask)
         self.tree.bind("<Double-1>", lambda _: self.seek_selected(focus=True))
-        actions = ttk.Frame(right, style="Panel.TFrame")
-        actions.pack(fill="x", pady=(px(7), px(8)))
-        ttk.Label(actions, text="选区设置", style="Heading.TLabel").pack(side="left")
-        self.redraw_button = PillButton(actions, px, "重画", self.redraw_selected, compact=True, accent=MASK_ACCENT)
-        self.delete_button = PillButton(actions, px, "删除", self.delete_mask, compact=True, accent=MASK_ACCENT)
-        for button in (self.delete_button, self.redraw_button):
-            button.pack(side="right", padx=(px(4), 0))
         form = ttk.Frame(right, style="Panel.TFrame")
-        form.pack(fill="x")
-        self.inputs = []
-        for i, (label, field) in enumerate(zip(("左", "上", "宽", "高"), self.fields)):
-            row, col = i//2, (i % 2)*2
-            ttk.Label(form, text=label, style="PanelMuted.TLabel").grid(row=row, column=col, sticky="w", pady=px(3))
-            entry = ttk.Entry(form, width=8, textvariable=field, style="Mask.TEntry")
-            entry.grid(row=row, column=col+1, sticky="w", padx=px(5))
-            entry.bind("<Return>", lambda _: self.apply_fields())
-            self.inputs.append(entry)
+        form.pack(fill="x", pady=(px(9), 0))
+        form.columnconfigure(1, weight=1)
+        ttk.Label(form, text="生效时间", style="Heading.TLabel").grid(
+            row=0, columnspan=3, sticky="w", pady=(0, px(4)))
         self.time_fields = []
-        for row, label in ((2, "开始"), (3, "结束")):
-            ttk.Label(form, text=label, style="PanelMuted.TLabel").grid(row=row, column=0, sticky="w", pady=px(3))
+        for index, label in enumerate(("开始", "结束")):
+            row = index + 1
+            ttk.Label(form, text=label, style="PanelMuted.TLabel").grid(row=row, column=0, sticky="w")
             entry = TimeEntry(form, self.apply_fields)
-            entry.grid(row=row, column=1, columnspan=2, sticky="w", padx=(px(4), px(6)))
+            entry.grid(row=row, column=1, sticky="w", padx=px(4))
             self.time_fields.append(entry)
-        self.fields.extend(self.time_fields)
-        self.start_button = PillButton(form, px, "设为起点", lambda: self.use_playhead(4),
+        self.start_button = PillButton(form, px, "设为起点", lambda: self.use_playhead(0),
                                        compact=True, accent=MASK_ACCENT)
-        self.stop_button = PillButton(form, px, "设为终点", lambda: self.use_playhead(5),
+        self.stop_button = PillButton(form, px, "设为终点", lambda: self.use_playhead(1),
                                       compact=True, accent=MASK_ACCENT)
-        self.start_button.grid(row=2, column=3, sticky="w", pady=px(3))
-        self.stop_button.grid(row=3, column=3, sticky="w", pady=px(3))
-        self.apply_button = PillButton(right, px, "应用遮罩设置", self.apply_fields,
-                                       compact=True, primary=True, accent=MASK_ACCENT)
-        self.apply_button.pack(fill="x", pady=(px(8), 0))
+        self.start_button.grid(row=1, column=2, sticky="e", pady=px(2))
+        self.stop_button.grid(row=2, column=2, sticky="e", pady=px(2))
+
+        actions = ttk.Frame(right, style="Panel.TFrame")
+        actions.pack(fill="x", pady=(px(5), px(7)))
+        self.apply_button = PillButton(actions, px, "应用时间", self.apply_fields, compact=True)
+        self.apply_button.pack(side="left")
+        self.redraw_button = PillButton(actions, px, "重画", self.redraw_selected, compact=True)
+        self.delete_button = PillButton(actions, px, "删除", self.delete_mask, compact=True)
+        self.delete_button.pack(side="right")
+        self.redraw_button.pack(side="right", padx=px(4))
         inspector.size_to_content(height=False)
 
         timeline_panel = Panel(body, px, padding=10)
         timeline_panel.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(px(10), 0))
-        self.timeline = Timeline(timeline_panel.content, px, (PANEL, FIELD, FG, MUTED, COLORS),
-                                 self.timeline_seek, self.pick_mask, self.move_mask_edge, self.step)
+        self.timeline = Timeline(timeline_panel.content, px, (PANEL, FIELD, FG, MUTED),
+                                 self.timeline_seek, self.pick_mask, self.move_mask_edge, self.step,
+                                 self.remove_keyframe)
         self.timeline.pack(fill="both", expand=True)
         timeline_panel.size_to_content()
 
         footer = ttk.Frame(self.root, padding=(px(17), px(7)))
         footer.pack(fill="x")
         self.cancel_button = PillButton(footer, px, "取消导出", self.request_cancel, compact=True, parent_bg=BG)
-        self.cancel_button.pack(side="right")
         self.progress = PillProgress(footer, px)
-        self.progress.pack(side="right", padx=px(8))
         ttk.Label(footer, textvariable=self.status, style="Muted.TLabel").pack(side="left", fill="x", expand=True)
         self.root.bind("<Control-o>", lambda _: self.open_dialog())
         self.root.bind("<Control-e>", lambda _: self.save_dialog())
@@ -337,11 +342,17 @@ class App:
         self.empty_open.configure(state="disabled" if self.loading or self.cancel else "normal")
         self.export_button.configure(state="normal" if editable and self.masks else "disabled")
         self.new_button.configure(state="normal" if editable else "disabled")
-        self.cancel_button.configure(state="normal" if self.cancel else "disabled")
+        if self.cancel:
+            self.cancel_button.configure(state="normal")
+            self.cancel_button.pack(side="right")
+            self.progress.pack(side="right", padx=self.px(8))
+        else:
+            self.cancel_button.pack_forget()
+            self.progress.pack_forget()
         for widget in (self.jump, self.play_button, self.previous, self.next):
             widget.configure(state="normal" if loaded else "disabled")
         for widget in (self.redraw_button, self.delete_button, self.apply_button,
-                       self.start_button, self.stop_button, *self.inputs):
+                       self.start_button, self.stop_button):
             widget.configure(state="normal" if valid_selection else "disabled")
         for entry in self.time_fields:
             entry.configure_state("normal" if valid_selection else "disabled")
@@ -353,6 +364,10 @@ class App:
             return
         self.settings_menu = DropdownMenu(self.settings_button, self.px,
                                           (("视频处理", self.show_settings), ("关于", self.show_about)))
+
+    def dismiss_settings_on_scroll(self, _):
+        if self.settings_menu and self.settings_menu.winfo_exists():
+            self.settings_menu.destroy()
 
     def show_about(self):
         if self.about_dialog and self.about_dialog.winfo_exists():
@@ -445,7 +460,10 @@ class App:
             processors = items
             choice = next((p.device for p in processors if p.device == self.processor_id), processors[0].device)
             selected.set(choice)
-            details.destroy()
+            if self.warm_processors and not any(p.device.startswith("cuda:") for p in processors):
+                details.configure(text="当前 CUDA 环境未检测到可用的 NVIDIA 显卡，可选择 CPU。")
+            else:
+                details.destroy()
             for p in sorted(processors, key=lambda item: item.device != "cpu"):
                 label = "CPU" if p.device == "cpu" else f"显卡 · {p.name}"
                 ttk.Radiobutton(options, text=label, value=p.device, variable=selected,
@@ -535,16 +553,16 @@ class App:
         self.serial = 0
         self.selected = None
         self.redraw_mask = False
+        self.new_mask_draw = False
+        self.drag = self.preview_drag = None
         self.tree.delete(*self.tree.get_children())
-        for field in self.fields:
+        for field in self.time_fields:
             field.set("")
         name = media.path.name
         self.file_title.set(name if len(name) <= 32 else f"{name[:20]}…{name[-10:]}")
-        self.file_details.set(f"{media.width}×{media.height}  ·  {float(media.rate):g} fps  ·  "
-                              f"{len(media.audio)} 音轨")
         self.timeline.set_media(media)
         self.frame = 0
-        self.clock.set(f"{timestamp(0)} / {timestamp(media.duration)}")
+        self.duration_text.set(f"/ {timestamp(media.duration)}")
         self.jump_value.set(timestamp(0))
         self.status.set("拖动时间轴定位。在画面上拖框新建遮罩。")
         self.show_image(media, 0, data)
@@ -555,9 +573,10 @@ class App:
         if not self.media or self.loading:
             return
         frame = min(max(round(frame), 0), round(self.media.seek_max * float(self.media.rate)))
+        if frame != self.frame and (self.drag or self.preview_drag):
+            self.resize_preview()
         self.frame = frame
         position = float(frame / self.media.rate)
-        self.clock.set(f"{timestamp(position)} / {timestamp(self.media.duration)}")
         self.jump_value.set(timestamp(position))
         self.draw_timeline(follow=follow)
         if self.preview_timer:
@@ -614,12 +633,12 @@ class App:
             stop = old.stop
         if (start, stop) == (old.start, old.stop) or start >= stop:
             return
-        self.masks[key] = Mask(old.x, old.y, old.width, old.height, start, stop)
-        self.tree.item(str(key), values=(f"区域 {key}", timestamp(start), timestamp(stop)))
+        self.masks[key] = replace(old, start=start, stop=stop)
+        self.tree.item(str(key), values=(f"遮罩 {key}", timestamp(start), timestamp(stop)))
         self.populate_fields()
         self.seek_frame(frame-int(is_end), follow=False)
         self.draw_frame()
-        self.status.set(f"区域 {key} · {timestamp(start)} – {timestamp(stop)}")
+        self.status.set(f"遮罩 {key} · {timestamp(start)} – {timestamp(stop)}")
 
     def jump_to_time(self):
         if self.media:
@@ -635,7 +654,7 @@ class App:
         if self.player:
             self.pause(refresh=True)
             return
-        if not self.media or self.loading:
+        if not self.media or self.loading or self.drag or self.preview_drag:
             return
         if self.frame >= round(self.media.seek_max * float(self.media.rate)):
             self.seek_frame(0)
@@ -661,7 +680,6 @@ class App:
                 position = player.start + offset
                 self.frame = min(round(position * float(self.media.rate)),
                                  round(self.media.seek_max * float(self.media.rate)))
-                self.clock.set(f"{timestamp(position)} / {timestamp(self.media.duration)}")
                 self.jump_value.set(timestamp(position))
                 self.shown = (self.media, self.frame)
                 self.from_playback = True
@@ -685,6 +703,8 @@ class App:
         self.canvas.delete("all")
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
         if self.image is None:
+            self.image_box = None
+            self.preview_boxes.clear()
             self.canvas.create_text(w//2, h//2-self.px(45), text="预览画面", fill=FG,
                                     font=("Microsoft YaHei UI", 17, "bold"))
             self.canvas.create_window(w//2, h//2, window=self.empty_open)
@@ -697,17 +717,85 @@ class App:
         sampling = Image.Resampling.BILINEAR if self.player else Image.Resampling.LANCZOS
         self.photo = ImageTk.PhotoImage(self.image.resize((dw, dh), sampling))
         self.canvas.create_image(x0, y0, anchor="nw", image=self.photo)
+        self.paint_preview_masks()
+
+    def resize_preview(self):
+        self.drag = self.preview_drag = None
+        self.canvas.configure(cursor="crosshair")
+        self.draw_frame()
+
+    def paint_preview_masks(self, moving_box=None):
+        self.canvas.delete("mask")
         frame = self.shown[1]
-        for key, mask in self.masks.items():
-            if not edge_frame(mask.start, self.media.rate) <= frame < edge_frame(mask.stop, self.media.rate):
-                continue
-            sx, sy = dw/self.media.width, dh/self.media.height
-            x, y = x0 + mask.x*sx, y0 + mask.y*sy
-            color = MASK_ACCENT if key == self.selected else COLORS[(key-1) % len(COLORS)]
-            self.canvas.create_rectangle(x, y, x + mask.width*sx, y + mask.height*sy,
-                                         outline=color, width=self.px(3 if key == self.selected else 2))
-            self.canvas.create_text(x+4, y+3, text=str(key), fill=color, anchor="nw",
-                                    font=("Segoe UI", 10, "bold"))
+        rate = self.media.rate
+        self.preview_boxes = {
+            key: mask.rectangle(frame) for key, mask in self.masks.items()
+            if edge_frame(mask.start, rate) <= frame < edge_frame(mask.stop, rate)
+        }
+        if moving_box is not None:
+            self.preview_boxes[self.preview_drag.key] = moving_box
+        for key in sorted(self.preview_boxes, key=lambda value: value == self.selected):
+            x1, y1, x2, y2 = self.preview_bounds(self.preview_boxes[key])
+            color = mask_color(key)
+            selected = key == self.selected
+            self.canvas.create_rectangle(x1, y1, x2, y2, outline=color, tags="mask",
+                                         width=self.px(3 if selected else 2))
+            self.canvas.create_text(x1+4, y1+3, text=str(key), fill=color, anchor="nw",
+                                    font=("Segoe UI", 10, "bold"), tags="mask")
+            if selected:
+                radius = max(1, min(self.px(4), (x2-x1)/5, (y2-y1)/5))
+                for x in (x1, x2):
+                    for y in (y1, y2):
+                        self.canvas.create_rectangle(x-radius, y-radius, x+radius, y+radius,
+                                                     fill=color, outline=STAGE, tags="mask")
+
+    def preview_bounds(self, box):
+        x, y, width, height = box
+        x0, y0, dw, dh = self.image_box
+        sx, sy = dw/self.media.width, dh/self.media.height
+        return x0 + x*sx, y0 + y*sy, x0 + (x+width)*sx, y0 + (y+height)*sy
+
+    def preview_hit(self, x, y):
+        if (not self.media or self.loading or self.cancel
+                or self.shown != (self.media, self.frame) or not self.image_box
+                or self.new_mask_draw or self.redraw_mask):
+            return None
+        for key in sorted(reversed(self.preview_boxes), key=lambda value: value != self.selected):
+            x1, y1, x2, y2 = self.preview_bounds(self.preview_boxes[key])
+            if key == self.selected:
+                rx = min(self.px(9), (x2-x1)/3)
+                ry = min(self.px(9), (y2-y1)/3)
+                for dx, dy in PREVIEW_CORNERS:
+                    if abs(x-(x1 if dx < 0 else x2)) <= rx and abs(y-(y1 if dy < 0 else y2)) <= ry:
+                        return key, (dx, dy)
+            if x1 <= x <= x2 and y1 <= y <= y2:
+                return key, (0, 0)
+        return None
+
+    def hover_preview(self, event):
+        if not self.drag and not self.preview_drag:
+            hit = self.preview_hit(event.x, event.y)
+            cursor = PREVIEW_CURSORS[hit[1]] if hit else "crosshair"
+            if self.canvas.cget("cursor") != cursor:
+                self.canvas.configure(cursor=cursor)
+
+    def preview_pointer(self, event):
+        x, y, w, h = self.image_box
+        return (event.x-x)*self.media.width/w, (event.y-y)*self.media.height/h
+
+    def adjusted_preview_box(self, event, drag):
+        x, y = self.preview_pointer(event)
+        dx, dy = round(x-drag.pointer[0]), round(y-drag.pointer[1])
+        bx, by, bw, bh = drag.box
+        hx, hy = drag.corner
+        bound_x, bound_y = self.media.width, self.media.height
+        if not (hx or hy):
+            return min(bound_x-bw, max(0, bx+dx)), min(bound_y-bh, max(0, by+dy)), bw, bh
+        left = min(bx+bw-2, max(0, bx+dx)) if hx < 0 else bx
+        top = min(by+bh-2, max(0, by+dy)) if hy < 0 else by
+        right = min(bound_x, max(bx+2, bx+bw+dx)) if hx > 0 else bx+bw
+        bottom = min(bound_y, max(by+2, by+bh+dy)) if hy > 0 else by+bh
+        return left, top, right-left, bottom-top
 
     def draw_timeline(self, *, follow=False):
         self.timeline.update_display(self.frame, self.masks, self.selected,
@@ -718,23 +806,46 @@ class App:
         if (not self.media or self.cancel or self.loading or self.shown != (self.media, self.frame)
                 or not self.image_box):
             return
+        hit = self.preview_hit(event.x, event.y)
+        if hit:
+            key, corner = hit
+            self.pause()
+            self.canvas.focus_set()
+            self.pick_mask(key)
+            self.preview_drag = PreviewDrag(key, self.frame, corner, self.preview_pointer(event),
+                                            self.preview_boxes[key])
+            self.canvas.configure(cursor=PREVIEW_CURSORS[corner])
+            return
         x0, y0, w, h = self.image_box
         if not (x0 <= event.x <= x0+w and y0 <= event.y <= y0+h):
             return
         self.pause()
+        self.canvas.focus_set()
         self.drag = event.x, event.y
 
     def move_draw(self, event):
-        if self.drag:
+        if self.preview_drag:
+            self.paint_preview_masks(self.adjusted_preview_box(event, self.preview_drag))
+        elif self.drag:
             self.canvas.delete("drag")
             x, y = self.clamp_canvas(event)
-            self.canvas.create_rectangle(*self.drag, x, y, outline=MASK_ACCENT, width=self.px(2), tags="drag")
+            key = self.selected if self.redraw_mask else self.serial+1
+            self.canvas.create_rectangle(*self.drag, x, y, outline=mask_color(key), width=self.px(2), tags="drag")
 
     def clamp_canvas(self, event):
         x, y, w, h = self.image_box
         return min(max(event.x, x), x+w), min(max(event.y, y), y+h)
 
     def finish_draw(self, event):
+        if self.preview_drag:
+            drag, self.preview_drag = self.preview_drag, None
+            if self.frame == drag.frame and self.selected == drag.key and not self.cancel:
+                box = self.adjusted_preview_box(event, drag)
+                if box != drag.box:
+                    self.set_keyframe(box)
+            self.paint_preview_masks()
+            self.hover_preview(event)
+            return
         if not self.drag:
             return
         x0, y0, dw, dh = self.image_box
@@ -745,29 +856,29 @@ class App:
         self.canvas.delete("drag")
         if x2-x1 < 2 or y2-y1 < 2:
             return
+        box = x1, y1, x2-x1, y2-y1
         if self.redraw_mask and self.selected in self.masks:
-            key = self.selected
-            current = self.masks[key]
-            start, stop = current.start, current.stop
-        else:
-            self.serial += 1
-            key = self.serial
-            start = float(self.frame / self.media.rate)
-            stop = min(self.media.duration, start+2)
-        mask = Mask(x1, y1, x2-x1, y2-y1, start, stop)
-        self.redraw_mask = False
-        self.store_mask(key, mask)
+            self.redraw_mask = False
+            self.set_keyframe(box)
+            return
+        self.serial += 1
+        start = float(self.frame / self.media.rate)
+        stop = min(self.media.duration, start+2)
+        mask = Mask(*box, start, stop, (Keyframe(self.frame, box),))
+        self.redraw_mask = self.new_mask_draw = False
+        self.store_mask(self.serial, mask)
         self.status.set("遮罩已保存，可在右侧调整起止时间。")
 
     def store_mask(self, key, mask):
         iid = str(key)
         self.masks[key] = mask
         self.selected = key
-        values = (f"区域 {key}", timestamp(mask.start), timestamp(mask.stop))
+        values = (f"遮罩 {key}", timestamp(mask.start), timestamp(mask.stop))
         if self.tree.exists(iid):
             self.tree.item(iid, values=values)
         else:
-            self.tree.insert("", "end", iid=iid, values=values)
+            self.tree.tag_configure(iid, foreground=mask_color(key))
+            self.tree.insert("", "end", iid=iid, values=values, tags=(iid,))
         self.tree.selection_set(iid)
         self.tree.see(iid)
         self.populate_fields()
@@ -784,6 +895,7 @@ class App:
         if key in self.masks and key != self.selected:
             self.selected = key
             self.redraw_mask = False
+            self.new_mask_draw = False
             self.tree.selection_set(str(key))
             self.tree.see(str(key))
             self.populate_fields()
@@ -793,12 +905,14 @@ class App:
 
     def populate_fields(self):
         mask = self.masks.get(self.selected)
-        values = (mask.x, mask.y, mask.width, mask.height, timestamp(mask.start),
-                  timestamp(mask.stop)) if mask else ("",)*6
-        for field, value in zip(self.fields, values):
+        if mask:
+            ttk.Style(self.root).map("Treeview", background=[("selected", mask_color(self.selected))])
+        values = (timestamp(mask.start), timestamp(mask.stop)) if mask else ("", "")
+        for field, value in zip(self.time_fields, values):
             field.set(value)
 
     def new_mask(self):
+        self.new_mask_draw = True
         self.selected = None
         self.redraw_mask = False
         self.tree.selection_remove(*self.tree.selection())
@@ -810,7 +924,10 @@ class App:
 
     def redraw_selected(self):
         self.redraw_mask = True
-        self.seek_selected()
+        if self.keyframe_interval() is None:
+            self.seek_selected()
+        else:
+            self.pause()
         self.status.set("拖框替换选中遮罩的位置和大小。")
 
     def seek_selected(self, *, focus=False):
@@ -831,29 +948,26 @@ class App:
             self.status.set("已删除遮罩。")
 
     def use_playhead(self, index):
-        frame = self.frame + int(index == 5)
-        self.fields[index].set(timestamp(min(self.media.duration, float(frame / self.media.rate))))
+        frame = self.frame + int(index == 1)
+        self.time_fields[index].set(timestamp(min(self.media.duration, float(frame / self.media.rate))))
         self.apply_fields()
 
     def apply_fields(self):
         if self.selected not in self.masks or self.cancel:
             return True
+        current = self.masks[self.selected]
         try:
-            xywh = [int(field.get()) for field in self.fields[:4]]
-        except ValueError:
-            self.status.set("遮罩位置和大小请输入整数像素。")
-            return False
-        try:
-            start, stop = (parse_time(field.get()) for field in self.fields[4:])
+            start, stop = (parse_time(field.get()) for field in self.time_fields)
             if abs(stop-self.media.duration) <= 0.000501:
                 stop = self.media.duration
-            mask = Mask(*xywh, start, stop)
+            mask = replace(current, start=start, stop=stop)
             mask.validate(self.media)
             first, end = (edge_frame(value, self.media.rate) for value in (start, stop))
             end = min(end, self.timeline.count)
             if first >= end:
                 raise ValueError("开始和结束之间至少需要一帧。")
-            mask = Mask(*xywh, float(first/self.media.rate), min(self.media.duration, float(end/self.media.rate)))
+            mask = replace(mask, start=float(first/self.media.rate),
+                           stop=min(self.media.duration, float(end/self.media.rate)))
         except ValueError as error:
             self.status.set(str(error))
             return False
@@ -861,6 +975,36 @@ class App:
             self.store_mask(self.selected, mask)
         self.status.set("已应用遮罩设置。")
         return True
+
+    def keyframe_interval(self):
+        if self.media and self.selected in self.masks:
+            first, end = self.timeline.endpoints(self.selected)
+            if first <= self.frame < end:
+                return first, end
+        return None
+
+    def set_keyframe(self, box):
+        interval = self.keyframe_interval()
+        if not interval or self.cancel:
+            self.status.set("请先将播放头移入遮罩的生效时间。")
+            return
+        mask = self.masks[self.selected]
+        points = {point.frame: point for point in mask.keyframes}
+        if not points and self.frame > interval[0]:
+            first = interval[0]
+            points[first] = Keyframe(first, mask.rectangle(first))
+        points[self.frame] = Keyframe(self.frame, box)
+        self.store_mask(self.selected, replace(mask, keyframes=tuple(points[f] for f in sorted(points))))
+        self.status.set("已保存当前帧的位置。")
+
+    def remove_keyframe(self, key, frame):
+        if self.loading or self.cancel or key not in self.masks:
+            return
+        mask = self.masks[key]
+        points = tuple(point for point in mask.keyframes if point.frame != frame)
+        if points and points != mask.keyframes:
+            self.store_mask(key, replace(mask, keyframes=points))
+            self.status.set("已删除该帧的位置记录。")
 
     def save_dialog(self):
         if not self.media or not self.masks or self.loading or self.cancel or not self.apply_fields():
@@ -881,7 +1025,7 @@ class App:
         media, masks = self.media, tuple(self.masks.values())
         processor_id = self.processor_id
         encoding = self.export_encoding
-        self.status.set("正在准备导出")
+        self.status.set("正在初始化视频处理器" if self.warm_processors else "正在准备导出")
         self.progress.set(None)
         self.refresh_controls()
 
@@ -889,6 +1033,11 @@ class App:
             def progress(message, done, total):
                 self.events.put(("progress", message, done, total))
             try:
+                if self.warm_processors:
+                    require_video_tools()
+                    available_processors()
+                    if cancel.is_set():
+                        raise ExportCancelled()
                 result = export(media, masks, path, progress, cancel, processor_id=processor_id, encoding=encoding)
                 self.events.put(("export_done", result, None, perf_counter() - started))
             except ExportCancelled:
@@ -1018,14 +1167,28 @@ class App:
             self.request_cancel()
 
 
-def main():
+def warm_up_processors():
+    try:
+        available_processors()
+    except (ImportError, OSError, RuntimeError):
+        # The settings and export paths report errors when the user needs the backend.
+        pass
+
+
+def main(warm_processors=False):
     # Tk 8.6 lays out this window at the primary monitor's DPI. Enable native
     # system-DPI rendering before Tk creates any Windows handles.
     ctypes.windll.user32.SetProcessDPIAware()
     # Group the window under Freeman in the Windows taskbar.
     ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(APP_ID))
     root = tk.Tk()
-    App(root)
+    App(root, warm_processors=warm_processors)
+    if warm_processors:
+        def start_probe(event):
+            if event.widget is root:
+                root.unbind("<Map>", on_map)
+                root.after_idle(lambda: Thread(target=warm_up_processors, daemon=True).start())
+        on_map = root.bind("<Map>", start_probe, add="+")
     ready = os.environ.pop("FREEMAN_UPDATE_READY", None)
     if ready:
         def mark_ready():

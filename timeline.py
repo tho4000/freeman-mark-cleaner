@@ -6,21 +6,22 @@ from tkinter import ttk
 from PIL import Image, ImageDraw, ImageEnhance, ImageOps, ImageTk
 
 from thumbnails import Thumbnails
-from ui import BORDER, MASK_ACCENT, STAGE, PillButton, rounded
+from ui import BORDER, MASK_ACCENT, STAGE, PillButton, mask_color, rounded
 from video import edge_frame, timestamp
 
 
 class Timeline(ttk.Frame):
     """A frame-addressed view over the video, with bounded zoom and mask hit areas."""
 
-    def __init__(self, parent, px, palette, seek, select, move_edge, step):
+    def __init__(self, parent, px, palette, seek, select, move_edge, step, remove_keyframe):
         super().__init__(parent, style="Panel.TFrame")
         self.px = px
-        self.bg, self.field, self.fg, self.muted, self.colors = palette
+        self.bg, self.field, self.fg, self.muted = palette
         self.seek = seek
         self.select = select
         self.move_edge = move_edge
         self.step = step
+        self.remove_keyframe = remove_keyframe
         self.media = None
         self.count = 1
         self.start = 0.0
@@ -74,6 +75,7 @@ class Timeline(ttk.Frame):
         self.canvas.bind("<ButtonPress-2>", self.start_pan)
         self.canvas.bind("<B2-Motion>", self.pan)
         self.canvas.bind("<ButtonRelease-2>", lambda _: self.end_pan())
+        self.canvas.bind("<ButtonPress-3>", self.show_keyframe_menu)
         self.canvas.bind("<MouseWheel>", self.wheel)
         self.canvas.bind("<Motion>", self.hover)
         self.canvas.bind("<Left>", lambda _: self.jog(-1))
@@ -83,6 +85,8 @@ class Timeline(ttk.Frame):
         self.canvas.bind("<Alt-Left>", lambda _: self.nudge(-1))
         self.canvas.bind("<Alt-Right>", lambda _: self.nudge(1))
         self.canvas.bind("<Key-f>", lambda _: self.focus_selection())
+        self.keyframe_menu = tk.Menu(self.canvas, tearoff=False, bg=self.bg, fg=self.fg, activeforeground=STAGE)
+        self.keyframe_menu.add_command(label="删除关键帧")
         self.bind("<Destroy>", self.destroy_loader)
         self.draw()
 
@@ -357,17 +361,18 @@ class Timeline(ttk.Frame):
         if self.selected not in self.masks:
             return
         px = self.px
+        color = mask_color(self.selected)
         start, end = self.endpoints(self.selected)
         x1, x2 = self.x_of(start), self.x_of(end)
         if x2 <= self.left or x1 >= self.right:
             return
         if self.left <= x1 and x2 <= self.right:
             rounded(self.canvas, x1, px(23), max(x1+px(1), x2), px(77), px(5),
-                    fill="", outline=MASK_ACCENT, width=px(2), tags="range")
+                    fill="", outline=color, width=px(2), tags="range")
         else:
             left, right = max(self.left, x1), min(self.right, x2)
             for y in (px(23), px(77)):
-                self.canvas.create_line(left, y, right, y, fill=MASK_ACCENT, width=px(2), tags="range")
+                self.canvas.create_line(left, y, right, y, fill=color, width=px(2), tags="range")
         if not self.editable:
             return
         grip = px(16)
@@ -379,7 +384,7 @@ class Timeline(ttk.Frame):
             top, bottom = (px(24), px(76)) if not split else ((px(51), px(76)) if end else (px(24), px(49)))
             left, right = x-grip/2, x+grip/2
             self.handles[end] = left, top, right, bottom
-            rounded(self.canvas, left, top, right, bottom, px(6), fill=MASK_ACCENT,
+            rounded(self.canvas, left, top, right, bottom, px(6), fill=color,
                     outline=self.fg if self.edge_focus == end else "", width=px(1), tags="handle")
             y = (top+bottom)/2
             d = px(3) * (1 if end else -1)
@@ -416,15 +421,48 @@ class Timeline(ttk.Frame):
         ordered = sorted(reversed(self.regions), key=lambda region: region[0] == self.selected)
         for key, first, end, left, right, top in ordered:
             bottom = top+self.px(11)
-            color = MASK_ACCENT if key == self.selected else self.colors[(key-1) % len(self.colors)]
+            color = mask_color(key)
             if key == self.selected:
                 self._capsule(left-self.px(1), top-self.px(1), right+self.px(1), bottom+self.px(1), self.fg)
             self._capsule(left, top, right, bottom, color)
             if right-left >= self.px(48):
-                self.canvas.create_text((left+right)/2, (top+bottom)/2, text=f"区域 {key}",
+                self.canvas.create_text((left+right)/2, (top+bottom)/2, text=f"遮罩 {key}",
                                         fill=STAGE, font=("Microsoft YaHei UI", 7, "bold"))
         self.draw_selection()
+        for pose in self.visible_keyframes():
+            x, y, r = self.x_of(pose.frame), self.px(70), self.px(5)
+            color = mask_color(self.selected)
+            self.canvas.create_polygon(x-r, y, x, y-r, x+r, y, x, y+r,
+                                       fill=color,
+                                       outline=color, width=self.px(1))
         self.draw_playhead()
+
+    def visible_keyframes(self):
+        if self.selected not in self.masks:
+            return ()
+        first, end = self.endpoints(self.selected)
+        return tuple(pose for pose in self.masks[self.selected].keyframes
+                     if first <= pose.frame < end and self.start <= pose.frame <= self.start+self.span)
+
+    def keyframe_at(self, event):
+        if abs(event.y-self.px(70)) <= self.px(7):
+            nearby = [p for p in self.visible_keyframes() if abs(self.x_of(p.frame)-event.x) <= self.px(8)]
+            return min(nearby, key=lambda p: abs(self.x_of(p.frame)-event.x), default=None)
+        return None
+
+    def show_keyframe_menu(self, event):
+        pose = self.keyframe_at(event)
+        if not self.editable or pose is None:
+            return
+        key = self.selected
+        menu = self.keyframe_menu
+        menu.configure(activebackground=mask_color(key))
+        menu.entryconfigure(0, command=lambda: self.remove_keyframe(key, pose.frame),
+                            state="normal" if len(self.masks[key].keyframes) > 1 else "disabled")
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
 
     def draw_playhead(self):
         self.readout.set(f"第 {self.frame+1:,} / {self.count:,} 帧  ·  {self.span/float(self.media.rate):.2f} 秒视野")
@@ -456,6 +494,10 @@ class Timeline(ttk.Frame):
         if not self.media:
             return
         self.canvas.focus_set()
+        pose = self.keyframe_at(event)
+        if pose is not None:
+            self.seek(pose.frame)
+            return
         end = self.handle_at(event)
         if end is not None:
             key = self.selected
@@ -502,7 +544,10 @@ class Timeline(ttk.Frame):
 
     def hover(self, event):
         if not self.drag and not self.pan_origin:
-            self.canvas.configure(cursor="sb_h_double_arrow" if self.handle_at(event) is not None else "")
+            cursor = "sb_h_double_arrow" if self.handle_at(event) is not None else ""
+            if not cursor and self.keyframe_at(event) is not None:
+                cursor = "hand2"
+            self.canvas.configure(cursor=cursor)
 
     def jog(self, amount):
         if self.media:

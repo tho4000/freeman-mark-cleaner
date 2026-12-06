@@ -2,17 +2,21 @@ import base64
 import ctypes as ct
 from dataclasses import dataclass
 import hashlib
+from http.client import HTTPException
 import json
 import msvcrt
 import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, build_opener
 from zipfile import ZipFile
 
@@ -23,6 +27,8 @@ MAX_PACKAGE = 128 * 1024**2
 MAX_MANIFEST = 128 * 1024
 VERSION = re.compile(r"[0-9]+(?:\.[0-9]+){1,2}")
 NAME = re.compile(r"[a-zA-Z0-9_.-]+")
+# Historical public releases continued the 0.2 line with these two labels.
+LEGACY_VERSION_ORDER = {(0, 21, 0): (0, 2, 1), (0, 22, 0): (0, 2, 2)}
 
 
 @dataclass(frozen=True)
@@ -39,11 +45,16 @@ class DownloadCancelled(Exception):
     pass
 
 
+class UpdateNetworkError(RuntimeError):
+    pass
+
+
 def version_key(version):
     if not isinstance(version, str) or not VERSION.fullmatch(version) or len(version) > 24:
         raise ValueError("版本号无效。")
     values = tuple(map(int, version.split(".")))
-    return values + (0,) * (3 - len(values))
+    parts = values + (0,) * (3 - len(values))
+    return LEGACY_VERSION_ORDER.get(parts, parts)
 
 
 def https(url):
@@ -58,8 +69,36 @@ class HTTPSRedirect(HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, https(newurl))
 
 
+def network_failure(url, error):
+    host = urlsplit(url).hostname
+    if isinstance(error, HTTPError):
+        if error.code == 404:
+            return UpdateNetworkError(f"更新服务器（{host}）找不到该文件（HTTP 404）。")
+        return UpdateNetworkError(f"更新服务器（{host}）返回 HTTP {error.code}，请稍后重试。")
+    reason = error.reason if isinstance(error, URLError) else error
+    if isinstance(reason, socket.gaierror):
+        message = f"无法解析更新服务器（{host}），请检查网络或 DNS 后重试。"
+    elif isinstance(reason, TimeoutError):
+        message = f"连接更新服务器（{host}）超时，请稍后重试。"
+    elif isinstance(reason, ssl.SSLError):
+        message = f"无法与更新服务器（{host}）建立安全连接。"
+    else:
+        message = f"与更新服务器（{host}）的连接失败，请检查网络后重试。"
+    return UpdateNetworkError(message)
+
+
 def open_update(url):
-    return build_opener(HTTPSRedirect()).open(https(url), timeout=12)
+    try:
+        return build_opener(HTTPSRedirect()).open(https(url), timeout=12)
+    except (OSError, HTTPException) as error:
+        raise network_failure(url, error) from error
+
+
+def read_update(response, size):
+    try:
+        return response.read(size)
+    except (OSError, HTTPException) as error:
+        raise network_failure(response.geturl(), error) from error
 
 
 def verified_update(envelope, root):
@@ -96,7 +135,7 @@ def check_update():
         raise ValueError("发布版尚未配置更新地址。")
     with open_update(url) as response:
         https(response.geturl())
-        envelope = response.read(MAX_MANIFEST + 1)
+        envelope = read_update(response, MAX_MANIFEST + 1)
     if len(envelope) > MAX_MANIFEST:
         raise ValueError("更新清单超过允许的大小。")
     update = verified_update(envelope, RELEASE_ROOT)
@@ -115,7 +154,7 @@ def download(update, progress, cancel):
         with open_update(update.url) as response, (work / "program.zip").open("wb") as out:
             https(response.geturl())
             while not cancel.is_set():
-                chunk = response.read(256 * 1024)
+                chunk = read_update(response, 256 * 1024)
                 if not chunk:
                     break
                 total += len(chunk)

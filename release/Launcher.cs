@@ -2,28 +2,12 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 internal static class Launcher
 {
-    [DllImport("nvcuda.dll", CallingConvention = CallingConvention.Winapi)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int cuInit(uint flags);
-    [DllImport("nvcuda.dll", CallingConvention = CallingConvention.Winapi)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    private static extern int cuDeviceGetCount(out int count);
-
-    private static bool HasCuda()
-    {
-        try { int count; return cuInit(0) == 0 && cuDeviceGetCount(out count) == 0 && count > 0; }
-        catch (DllNotFoundException) { return false; }
-        catch (EntryPointNotFoundException) { return false; }
-        catch (BadImageFormatException) { return false; }
-    }
-
     private static string FindPython(string root, string runtime)
     {
         string folder = Path.Combine(root, ".phase02", runtime);
@@ -69,14 +53,12 @@ internal static class Launcher
             if (!Regex.IsMatch(version, @"\A[0-9]+(?:\.[0-9]+){1,2}\z"))
                 throw new InvalidDataException("程序版本文件无效。");
             string app = Path.Combine(root, "versions", version);
-            string backend = "xpu";
-            string python = null;
-            if (HasCuda())
-            {
-                python = FindPython(root, "venv-cuda");
-                if (python != null) backend = "cuda";
-            }
-            if (python == null) python = FindPython(root, "venv");
+            string cuda = FindPython(root, "venv-cuda");
+            string xpu = FindPython(root, "venv");
+            bool preferCuda = cuda != null && (xpu == null ||
+                File.Exists(Path.Combine(Environment.SystemDirectory, "nvcuda.dll")));
+            string backend = preferCuda ? "cuda" : "xpu";
+            string python = preferCuda ? cuda : xpu;
             if (!File.Exists(Path.Combine(app, "version.txt"))) throw new FileNotFoundException("缺少程序文件，请完整解压发布包。");
             if (python == null)
             {

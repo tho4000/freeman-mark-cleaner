@@ -1,3 +1,4 @@
+from bisect import bisect_right
 from collections import deque
 from dataclasses import dataclass
 from fractions import Fraction
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from threading import Lock
 from typing import Protocol, TYPE_CHECKING
 
 from release_paths import RUNTIME
@@ -58,6 +60,12 @@ class Media:
 
 
 @dataclass(frozen=True)
+class Keyframe:
+    frame: int
+    box: tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
 class Mask:
     x: int
     y: int
@@ -65,11 +73,31 @@ class Mask:
     height: int
     start: float
     stop: float
+    keyframes: tuple[Keyframe, ...] = ()
+
+    def rectangle(self, frame):
+        if not self.keyframes:
+            return self.x, self.y, self.width, self.height
+        index = bisect_right(self.keyframes, frame, key=lambda point: point.frame)
+        if index == 0:
+            return self.keyframes[0].box
+        left = self.keyframes[index - 1]
+        if index == len(self.keyframes):
+            return left.box
+        right = self.keyframes[index]
+        weight = (frame - left.frame) / (right.frame - left.frame)
+        x, y, w, h = left.box
+        x2, y2, w2, h2 = right.box
+        bx, by, br, bb = (round(a + (b - a) * weight) for a, b in zip(
+            (x, y, x+w, y+h), (x2, y2, x2+w2, y2+h2)
+        ))
+        return bx, by, br-bx, bb-by
 
     def validate(self, media):
-        if (self.x < 0 or self.y < 0 or self.width < 2 or self.height < 2
-                or self.x + self.width > media.width or self.y + self.height > media.height):
-            raise ValueError("遮罩必须位于画面内，宽和高至少为 2 像素。")
+        for x, y, width, height in ((self.x, self.y, self.width, self.height),
+                                   *(point.box for point in self.keyframes)):
+            if x < 0 or y < 0 or width < 2 or height < 2 or x+width > media.width or y+height > media.height:
+                raise ValueError("遮罩必须位于画面内，宽和高至少为 2 像素。")
         if not 0 <= self.start < self.stop <= media.duration + 0.00001:
             raise ValueError("起止时间必须位于视频内，且结束晚于开始。")
 
@@ -178,8 +206,16 @@ class Processor:
     name: str
 
 
-@lru_cache(maxsize=1)
+_processor_detection = Lock()
+
+
 def available_processors():
+    with _processor_detection:
+        return _detect_processors()
+
+
+@lru_cache(maxsize=1)
+def _detect_processors():
     try:
         import torch
     except (ImportError, OSError) as error:
@@ -414,8 +450,11 @@ def _prepare_frames(media, spans, model, count, normalized, temporary, progress,
                     for frame, first_frame, window in _frame_windows(reader.stdout, count, size, context, cancel):
                         center = frame-first_frame
                         raw = window[center]
-                        masks = [[mask for first, end, mask in spans if first <= i < end]
-                                 for i in range(first_frame, first_frame+len(window))]
+                        masks = [
+                            [Mask(*mask.rectangle(i), mask.start, mask.stop)
+                             for first, end, mask in spans if first <= i < end]
+                            for i in range(first_frame, first_frame+len(window))
+                        ]
                         if masks[center]:
                             raw = _repair_frame(window, center, media, masks, model)
                             repaired += 1

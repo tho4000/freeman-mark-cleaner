@@ -1,9 +1,9 @@
-Freeman Mark Cleaner Windows 发布版
+Freeman Mark Cleaner Windows 0.3
 
-完整解压后双击 Freeman Mark Cleaner.exe。ui-runtime 是随包提供的界面运行环境。
-尚未准备修复依赖时可以打开主界面和「关于」，使用需要依赖的视频功能时会显示提示。
-在同一目录放置 .phase02，内含本机使用的 venv 或 venv-cuda，以及 ffmpeg 和 lama-probe/assets。
-准备依赖后重新打开程序。程序可以使用项目虚拟环境或旧便携包中的独立运行环境。移动标准虚拟环境时，其基础 Python 也需要可用。
-
-在齿轮菜单的「关于」里手动检查更新。程序包更新会保留 .phase02 和软件设置。
+完整解压后运行 Freeman Mark Cleaner.exe。
+ui-runtime 是随包提供的界面运行环境。
+从旧版首次切换到缺依赖可启动的版本时，请使用此完整 ZIP。
+模型及后端依赖包：在同一目录放置 .phase02，内含本机使用的 venv 或 venv-cuda，以及 ffmpeg 和 lama-probe/assets。
+程序可以使用项目虚拟环境或旧便携包中的独立运行环境。移动标准虚拟环境时，其基础 Python 也需要可用。
+在设置菜单的「关于」里手动检查更新，程序包更新会保留 .phase02 和软件设置。
 第三方运行库和模型适用各自的许可。

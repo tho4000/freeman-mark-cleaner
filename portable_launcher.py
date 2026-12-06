@@ -1,4 +1,5 @@
 import ctypes
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,15 +10,6 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from release_paths import APP_DIR, RELEASE_ROOT, interpreter
-
-
-def has_nvidia_device():
-    try:
-        driver = ctypes.WinDLL("nvcuda.dll", winmode=0x800)
-        count = ctypes.c_int()
-        return driver.cuInit(0) == 0 and driver.cuDeviceGetCount(ctypes.byref(count)) == 0 and count.value > 0
-    except OSError:
-        return False
 
 
 def launch_python(python, action):
@@ -34,25 +26,12 @@ def launch_runtime(runtime, action):
 
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else "auto"
-    if action == "auto" and has_nvidia_device():
+    if action == "auto" and (Path(os.environ["SystemRoot"]) / "System32/nvcuda.dll").is_file():
         try:
             launch_runtime("venv-cuda", "cuda")
             return
         except OSError:
             pass
-
-    if action == "cuda":
-        try:
-            import torch
-            usable = torch.cuda.is_available()
-        except (ImportError, OSError, RuntimeError):
-            usable = False
-        if not usable:
-            try:
-                launch_runtime("venv", "xpu")
-                return
-            except OSError:
-                pass
 
     sys.path.insert(0, str(APP_DIR))
     try:
@@ -62,7 +41,7 @@ def main():
             raise
         launch_python(RELEASE_ROOT / "ui-runtime" / "pythonw.exe", "ui")
         return
-    run_app()
+    run_app(warm_processors=action == "cuda")
 
 
 def run():

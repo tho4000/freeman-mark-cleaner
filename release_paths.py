@@ -6,9 +6,9 @@ APP_DIR = Path(__file__).resolve().parent
 RELEASE_ROOT = Path(os.environ["FREEMAN_RELEASE_ROOT"]).resolve() if "FREEMAN_RELEASE_ROOT" in os.environ else None
 RUNTIME = (RELEASE_ROOT or APP_DIR) / ".phase02"
 EXE_NAME = "Freeman Mark Cleaner.exe"
-DEVELOPMENT_VERSION = "0.22"
+DEVELOPMENT_VERSION = "0.3"
 APP_VERSION = (APP_DIR / "version.txt").read_text(encoding="ascii").strip() if RELEASE_ROOT else DEVELOPMENT_VERSION
-APP_DISPLAY_VERSION = f"{APP_VERSION} beta" if APP_VERSION == DEVELOPMENT_VERSION else APP_VERSION
+APP_DISPLAY_VERSION = APP_VERSION
 
 
 def interpreter(name):

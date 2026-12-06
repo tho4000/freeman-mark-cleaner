@@ -1,4 +1,5 @@
 import ctypes as ct
+from colorsys import hsv_to_rgb
 from ctypes import wintypes as win
 from math import cos, pi, sin
 import tkinter as tk
@@ -14,10 +15,17 @@ FG = "#f0f3f8"
 MUTED = "#a3afbe"
 ACCENT = "#a7ebd7"
 MASK_ACCENT = "#ffd45e"
-COLORS = ("#a7ebd7", "#b7a8fc", "#e9ad87", "#93bbea", "#e4a4bf", "#c8d696")
+_MASK_COLORS = (MASK_ACCENT, "#b7a8fc", "#a7ebd7", "#e9ad87", "#93bbea", "#e4a4bf", "#c8d696")
 
 
-def style_window(window, icon=None):
+def mask_color(key):
+    if key <= len(_MASK_COLORS):
+        return _MASK_COLORS[key - 1]
+    rgb = hsv_to_rgb((key * .61803398875) % 1, .58, .95)
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
+
+
+def style_window(window, icon=None, *, show_caption=False):
     """Style the native Windows frame after Tk maps its wrapper window."""
     user32 = ct.windll.user32
     user32.GetAncestor.argtypes = (win.HWND, win.UINT)
@@ -40,7 +48,7 @@ def style_window(window, icon=None):
         set_attribute = ct.windll.dwmapi.DwmSetWindowAttribute
         if set_attribute(win.HWND(hwnd), 20, ct.byref(value), ct.sizeof(value)) < 0:
             set_attribute(win.HWND(hwnd), 19, ct.byref(value), ct.sizeof(value))
-        for attribute, color in ((34, BG), (35, BG), (36, BG if icon else FG)):
+        for attribute, color in ((34, BG), (35, BG), (36, FG if show_caption or not icon else BG)):
             red, green, blue = bytes.fromhex(color[1:])
             value = ct.c_uint(red | green << 8 | blue << 16)
             set_attribute(win.HWND(hwnd), attribute, ct.byref(value), ct.sizeof(value))
@@ -50,20 +58,25 @@ def style_window(window, icon=None):
         user32.CreateIcon.argtypes = (win.HINSTANCE, ct.c_int, ct.c_int, win.BYTE, win.BYTE,
                                       ct.c_char_p, ct.c_char_p)
         user32.CreateIcon.restype = win.HANDLE
-        blank = user32.CreateIcon(None, 16, 16, 1, 1, b"\xff" * 32, b"\x00" * 32)
-        if blank:
-            handles.append(blank)
-            user32.SendMessageW(hwnd, 0x80, 0, blank)  # WM_SETICON, ICON_SMALL
+        if not show_caption:
+            blank = user32.CreateIcon(None, 16, 16, 1, 1, b"\xff" * 32, b"\x00" * 32)
+            if blank:
+                handles.append(blank)
+                user32.SendMessageW(hwnd, 0x80, 0, blank)  # WM_SETICON, ICON_SMALL
 
         if icon:
             user32.LoadImageW.argtypes = (win.HINSTANCE, win.LPCWSTR, win.UINT, ct.c_int, ct.c_int, win.UINT)
             user32.LoadImageW.restype = win.HANDLE
             dpi = user32.GetDpiForWindow(win.HWND(hwnd))
-            size = user32.GetSystemMetricsForDpi(11, dpi)  # SM_CXICON
-            handle = user32.LoadImageW(None, str(icon), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
-            if handle:
-                handles.append(handle)
-                user32.SendMessageW(hwnd, 0x80, 1, handle)  # WM_SETICON, ICON_BIG
+            icon_slots = [(1, 11)]
+            if show_caption:
+                icon_slots.append((0, 49))
+            for slot, metric in icon_slots:
+                size = user32.GetSystemMetricsForDpi(metric, dpi)
+                handle = user32.LoadImageW(None, str(icon), 1, size, size, 0x10)
+                if handle:
+                    handles.append(handle)
+                    user32.SendMessageW(hwnd, 0x80, slot, handle)
 
     def release(event):
         if event.widget is window:
@@ -344,12 +357,29 @@ class DropdownMenu(tk.Toplevel):
         y = anchor.winfo_rooty() + anchor.winfo_height() + px(6)
         self.geometry(f"+{x}+{y}")
         self.bind("<Escape>", self.dismiss)
-        self.bind("<ButtonPress-1>", self.dismiss_outside)
         self.bind("<Down>", lambda _: self.step(1))
         self.bind("<Up>", lambda _: self.step(-1))
+        owner = anchor.winfo_toplevel()
+        click_binding = owner.bind("<ButtonPress>", self.dismiss_outside, add="+")
+        focus_binding = owner.bind("<FocusOut>", self.check_focus, add="+")
+        owner_geometry = owner.winfo_geometry()
+
+        def dismiss_on_configure(event):
+            if event.widget is owner and owner.winfo_geometry() != owner_geometry:
+                self.destroy()
+
+        configure_binding = owner.bind("<Configure>", dismiss_on_configure, add="+")
+
+        def unbind_owner(event):
+            if event.widget is self and owner.winfo_exists():
+                owner.unbind("<ButtonPress>", click_binding)
+                owner.unbind("<FocusOut>", focus_binding)
+                owner.unbind("<Configure>", configure_binding)
+
+        self.bind("<FocusOut>", self.check_focus, add="+")
+        self.bind("<Destroy>", unbind_owner, add="+")
         self.deiconify()
         self.update_idletasks()
-        self.grab_set()
         self.rows[0].focus_set()
 
     def dismiss(self, _=None):
@@ -357,10 +387,15 @@ class DropdownMenu(tk.Toplevel):
         self.anchor.focus_set()
 
     def dismiss_outside(self, event):
-        x = event.x_root - self.winfo_rootx()
-        y = event.y_root - self.winfo_rooty()
-        if not (0 <= x < self.winfo_width() and 0 <= y < self.winfo_height()):
-            self.dismiss()
+        if event.widget is not self.anchor:
+            self.destroy()
+
+    def check_focus(self, _):
+        self.anchor.after_idle(self.dismiss_if_inactive)
+
+    def dismiss_if_inactive(self):
+        if self.winfo_exists() and self.focus_displayof() is None:
+            self.destroy()
 
     def step(self, delta):
         focused = self.focus_get()
