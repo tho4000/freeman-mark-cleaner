@@ -33,11 +33,21 @@ def style_window(window, icon=None, *, show_caption=False):
     user32.SendMessageW.argtypes = (win.HWND, win.UINT, win.WPARAM, win.LPARAM)
     user32.SendMessageW.restype = win.LPARAM
     user32.DestroyIcon.argtypes = (win.HANDLE,)
+    user32.RedrawWindow.argtypes = (win.HWND, ct.POINTER(win.RECT), win.HANDLE, win.UINT)
+    user32.RedrawWindow.restype = win.BOOL
     handles = []
     styled = None
+    repaint = None
+
+    def repaint_caption(hwnd):
+        nonlocal repaint
+        repaint = None
+        # Windows can paint the initial caption before the DWM attributes take effect.
+        # RDW_INVALIDATE | RDW_NOCHILDREN | RDW_UPDATENOW | RDW_FRAME
+        user32.RedrawWindow(hwnd, None, None, 0x0541)
 
     def apply(event):
-        nonlocal styled
+        nonlocal styled, repaint
         if event.widget is not window:
             return
         hwnd = user32.GetAncestor(window.winfo_id(), 2)  # GA_ROOT, the Tk wrapper
@@ -78,8 +88,14 @@ def style_window(window, icon=None, *, show_caption=False):
                     handles.append(handle)
                     user32.SendMessageW(hwnd, 0x80, slot, handle)
 
+        if repaint is not None:
+            window.after_cancel(repaint)
+        repaint = window.after_idle(repaint_caption, hwnd)
+
     def release(event):
         if event.widget is window:
+            if repaint is not None:
+                window.after_cancel(repaint)
             for handle in handles:
                 user32.DestroyIcon(handle)
 
